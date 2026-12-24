@@ -8,10 +8,10 @@ What it does, how it works, and what data it touches: see [OVERVIEW.md](OVERVIEW
 
 ## Install
 
-From the Paseo plugin gallery, or:
+Search for **Paseo Swarm Team** in the Paseo plugin gallery, or install from this repository:
 
 ```sh
-paseo plugin add jerryliu369/paseo-swarm-team
+paseo plugin add git:JerryLiu369/paseo-swarm-team
 ```
 
 Requires Paseo 0.22.3 or later.
