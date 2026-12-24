@@ -1,6 +1,6 @@
 {
   "id": "paseo-swarm-team",
-  "name": "Paseo Swarm",
+  "name": "Paseo Swarm Team",
   "description": "Turn any session into the coordinator of a swarm of agents that work in parallel and talk on a shared board.",
   "media": ["assets/overview.png", "assets/board.png", "assets/graph.png", "assets/members.png"],
   "requirements": { "paseo": ">=0.22.3" },

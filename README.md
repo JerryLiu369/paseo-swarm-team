@@ -1,4 +1,4 @@
-# Paseo Swarm
+# Paseo Swarm Team
 
 A [Paseo](https://paseo.sh) plugin that turns any session into the coordinator of a team of agents. The coordinator splits a task and starts workers as ordinary Paseo sessions, and the team works in parallel while talking on a shared board. You watch and steer from a panel next to the chat.
 
