@@ -32,7 +32,7 @@ On phones, `/paseo-swarm` in a new session cannot read the model you picked, bec
 ## Data and permissions
 
 - The task, briefs, and board posts are sent to the providers that run the coordinator and the workers, like any other prompt in those sessions.
-- The board and member list are stored on the Paseo host under `~/.paseo/plugin-data/paseo-swarm/`. Nothing is sent anywhere else.
+- The board and member list are stored on the Paseo host under `~/.paseo/plugin-data/paseo-swarm-team/`. Nothing is sent anywhere else.
 - To show Antigravity's own swarms, the plugin reads Antigravity CLI's local data under `~/.gemini/`.
 - A worker never gets more access than the session that adds it. If the coordinator runs without permission prompts, so do its workers, and they run without asking you.
 - Workers share the coordinator's workspace unless the coordinator names another Paseo workspace.

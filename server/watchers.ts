@@ -199,7 +199,7 @@ export function watchSwarm(
       await pushIfChanged(snapshot);
     } catch (error) {
       if (!closed && !context.signal.aborted) {
-        console.warn(`[paseo-swarm] watchSwarm(${agentId}) error:`, error);
+        console.warn(`[paseo-swarm-team] watchSwarm(${agentId}) error:`, error);
       }
     } finally {
       inFlight = false;
@@ -382,7 +382,7 @@ export function watchMemberTranscript(
     } catch (error) {
       if (!closed && !context.signal.aborted) {
         console.warn(
-          `[paseo-swarm] watchMemberTranscript(${agentId}, ${memberName}) error:`,
+          `[paseo-swarm-team] watchMemberTranscript(${agentId}, ${memberName}) error:`,
           error,
         );
       }

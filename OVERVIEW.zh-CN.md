@@ -32,7 +32,7 @@ worker 也有看板工具。每个 worker 都是普通的 Paseo 会话，你可�
 ## 数据和权限
 
 - 任务、给 worker 的说明和看板帖子，会和这些会话里的其他提示词一样，发给协调者和 worker 所用的模型服务商。
-- 看板和成员列表保存在 Paseo 主机的 `~/.paseo/plugin-data/paseo-swarm/` 下，不会发到别处。
+- 看板和成员列表保存在 Paseo 主机的 `~/.paseo/plugin-data/paseo-swarm-team/` 下，不会发到别处。
 - 为了显示 Antigravity 自己的蜂群，插件会读取 `~/.gemini/` 下 Antigravity CLI 的本地数据。
 - worker 的权限不会超过添加它的会话。如果协调者运行时不需要确认权限，它的 worker 也一样，会不经询问直接执行。
 - worker 默认和协调者在同一个工作区，除非协调者指定了另一个 Paseo 工作区。

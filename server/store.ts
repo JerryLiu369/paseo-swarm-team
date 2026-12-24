@@ -6,7 +6,7 @@ import path from "node:path";
 export const DATA_ROOT = path.join(
   process.env.PASEO_HOME ?? path.join(homedir(), ".paseo"),
   "plugin-data",
-  "paseo-swarm",
+  "paseo-swarm-team",
 );
 
 export const COORDINATOR = "coordinator";

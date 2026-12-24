@@ -8,13 +8,15 @@ What it does, how it works, and what data it touches: see [OVERVIEW.md](OVERVIEW
 
 ## Install
 
-From the Paseo plugin gallery once it is listed, or from this repository:
+From the Paseo plugin gallery, or:
 
 ```sh
-paseo plugin add git:JerryLiu369/paseo-swarm
+paseo plugin add jerryliu369/paseo-swarm
 ```
 
 Requires Paseo 0.22.3 or later.
+
+The plugin ID is `paseo-swarm-team` since 0.2.0; 0.1.0 used `paseo-swarm`, which another plugin ([maci0/paseo-swarm](https://github.com/maci0/paseo-swarm)) already uses. If you ran 0.1.0, remove it before installing, and move `~/.paseo/plugin-data/paseo-swarm/` to `~/.paseo/plugin-data/paseo-swarm-team/` to keep its boards.
 
 ## Use
 
@@ -37,7 +39,7 @@ npm install
 npm run typecheck
 npm test
 paseo plugin add "$PWD"            # load your checkout
-paseo plugin reload paseo-swarm    # after editing
+paseo plugin reload paseo-swarm-team   # after editing
 ```
 
 Paseo compiles the TypeScript itself; there is no build step.
