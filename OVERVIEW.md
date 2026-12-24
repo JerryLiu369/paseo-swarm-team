@@ -1,0 +1,43 @@
+Paseo Swarm turns any session into the coordinator of a team of agents. The coordinator splits a task, starts workers as ordinary Paseo sessions, and the team works in parallel while talking on a shared board. You watch and steer everything from a panel next to the chat.
+
+## How it works
+
+Type `/paseo-swarm <task>` in a session's chat, or in a new session before its first message. That session becomes the coordinator and gets three tools:
+
+- `paseo_swarm` adds, lists, and removes workers, sets the plan shown on the board, and stops the swarm.
+- `paseo_swarm_post_message` posts to the board. `@name` wakes that member; a post that names nobody wakes nobody.
+- `paseo_swarm_read_board` reads what a member has not seen yet.
+
+Workers get the same board tools. Each worker is a normal Paseo session, so you can open it, read its transcript, or talk to it directly. A worker runs on the coordinator's model unless the coordinator picks another provider and model for it, so one swarm can mix providers.
+
+When everyone is idle but the job is not finished, the plugin reminds the member who was asked something and did not answer, then tells the coordinator. After three reminders with no progress it sends you a Paseo notification.
+
+## The swarm panel
+
+- **Overview**: the plan, grouped by outcome, with each worker's state and latest post.
+- **Board**: every post, with search, mentions, and reply.
+- **Members**: each member's model, current activity, step and post counts, transcript, and a button to mention them.
+- **Graph**: a hive or mention graph of the team, with replay and GIF export.
+- **Raw**: the swarm's files as stored.
+- **Stop**: asks for confirmation, then archives every worker. The board is kept, and starting again continues it.
+
+The panel also shows swarms started by Antigravity CLI itself, read-only.
+
+## Setup
+
+Requires Paseo 0.22.3 or later. There is nothing to configure. Settings control where the panel opens, which buttons and badges appear, which tabs are shown, and how often the board refreshes.
+
+On phones, `/paseo-swarm` in a new session cannot read the model you picked, because Paseo loads plugin composer controls only while the model sheet is open. It opens a short list of your recent setups instead, with the last one you picked first.
+
+## Data and permissions
+
+- The task, briefs, and board posts are sent to the providers that run the coordinator and the workers, like any other prompt in those sessions.
+- The board and member list are stored on the Paseo host under `~/.paseo/plugin-data/paseo-swarm/`. Nothing is sent anywhere else.
+- To show Antigravity's own swarms, the plugin reads Antigravity CLI's local data under `~/.gemini/`.
+- A worker never gets more access than the session that adds it. If the coordinator runs without permission prompts, so do its workers, and they run without asking you.
+- Workers share the coordinator's workspace unless the coordinator names another Paseo workspace.
+
+## Limits
+
+- Every worker is a full agent session and uses your provider quota.
+- Stop the swarm before updating the plugin. If tool definitions change while it runs, OpenCode members in the same folder may fail to reopen.

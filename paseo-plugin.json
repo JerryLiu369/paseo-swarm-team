@@ -1,0 +1,13 @@
+{
+  "id": "paseo-swarm",
+  "name": "Paseo Swarm",
+  "description": "Turn any session into the coordinator of a swarm of agents that work in parallel and talk on a shared board.",
+  "media": ["assets/overview.png", "assets/board.png", "assets/graph.png", "assets/members.png"],
+  "requirements": { "paseo": ">=0.22.3" },
+  "translations": {
+    "zh-CN": {
+      "name": "Paseo 蜂群",
+      "description": "把任意会话变成一支智能体团队的协调者，成员并行干活，在共享看板上交流。"
+    }
+  }
+}
