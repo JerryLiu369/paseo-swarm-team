@@ -1,7 +1,7 @@
 {
   "name": "paseo-swarm-team",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "PASEO_HOME=$(mktemp -d) tsx --test tests/*.test.ts"
@@ -22,6 +22,6 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/JerryLiu369/paseo-swarm.git"
+    "url": "git+https://github.com/JerryLiu369/paseo-swarm-team.git"
   }
 }

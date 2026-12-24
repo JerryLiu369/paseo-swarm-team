@@ -11,7 +11,7 @@ What it does, how it works, and what data it touches: see [OVERVIEW.md](OVERVIEW
 From the Paseo plugin gallery, or:
 
 ```sh
-paseo plugin add jerryliu369/paseo-swarm
+paseo plugin add jerryliu369/paseo-swarm-team
 ```
 
 Requires Paseo 0.22.3 or later.
