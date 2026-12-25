@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgent, PaseoApi } from "../server/sdk";
 import type { PluginServerContext, PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import contributeServer from "../index.server";
 import {

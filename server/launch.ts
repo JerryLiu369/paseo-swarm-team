@@ -1,4 +1,4 @@
-import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgent, PaseoApi } from "./sdk";
 
 const AUTO_ACCEPT = "auto_accept";
 

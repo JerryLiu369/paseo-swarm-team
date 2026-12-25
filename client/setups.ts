@@ -1,7 +1,9 @@
-import type { PaseoAgent } from "@getpaseo/client";
-import type { PluginComposer } from "@getpaseo/plugin/client";
+import type { PluginComposer, PluginPaseoApi } from "@getpaseo/plugin/client";
 
 const MAX_CHOICES = 8;
+
+/** Derived, because an installed plugin cannot resolve types from `@getpaseo/client`. See server/sdk.ts. */
+type PaseoAgent = NonNullable<ReturnType<ReturnType<PluginPaseoApi["agents"]["ref"]>["current"]>>;
 
 /** What a new session runs on. */
 export type Setup = Pick<PluginComposer["agent"], "provider" | "model" | "mode" | "thinking" | "options" | "metadata">;

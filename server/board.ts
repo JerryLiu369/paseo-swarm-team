@@ -1,4 +1,4 @@
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./sdk";
 import { type ResolvedSwarm, resolveAgentInfo, resolveSwarmByConversationId } from "./agy-resolve";
 import { ActivityReader } from "./activity";
 import type { SwarmRuntime } from "./runtime";

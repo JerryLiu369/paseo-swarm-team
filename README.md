@@ -42,7 +42,7 @@ paseo plugin add "$PWD"            # load your checkout
 paseo plugin reload paseo-swarm-team   # after editing
 ```
 
-Paseo compiles the TypeScript itself; there is no build step.
+Paseo compiles the TypeScript itself; there is no build step. Installs do not get `node_modules`, so plugin code may import only what Paseo provides, types included. `tests/install.test.ts` checks this.
 
 | Path | What it holds |
 | --- | --- |

@@ -1,6 +1,6 @@
-import type { PaseoAgent, PaseoApi, PaseoAgentTimelineHandle } from "@getpaseo/client";
 import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import path from "node:path";
+import type { PaseoAgent, PaseoApi, PaseoAgentTimelineHandle } from "./sdk";
 import type { Swarm } from "./store";
 import { oneLine, replyQuestion, setLiveSummary, thinkingHeading, type TranscriptSummary } from "./swarm-engine";
 

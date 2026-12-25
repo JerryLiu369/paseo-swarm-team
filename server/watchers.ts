@@ -1,7 +1,7 @@
-import type { PaseoApi } from "@getpaseo/client";
 import type { PluginSettings, PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { dirname } from "node:path";
+import type { PaseoApi } from "./sdk";
 import {
   createEmptySwarmSnapshot,
   type SwarmMemberTranscriptEvent,

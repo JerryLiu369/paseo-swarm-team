@@ -1,8 +1,8 @@
-import type { PaseoAgent, PaseoAgentConfig, PaseoAgentCreateOptions, PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import type { PluginNotifications, PluginSessionOpenRequest, PluginTurnOutcome } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import type { PaseoAgent, PaseoAgentConfig, PaseoAgentCreateOptions, PaseoAgentHandle, PaseoApi } from "./sdk";
 import { isBusy, modelLabel } from "./activity";
 import { resolveLaunch } from "./launch";
 import { parseMentions } from "./mentions";

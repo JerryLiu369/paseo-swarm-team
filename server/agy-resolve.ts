@@ -1,8 +1,8 @@
-import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
 import type { AgentPersistenceHandle } from "@getpaseo/protocol/agent-types";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath, sep } from "node:path";
+import type { PaseoAgent, PaseoApi } from "./sdk";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID_RE = /^[0-9a-f-]{8,}$/i;
