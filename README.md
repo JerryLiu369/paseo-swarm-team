@@ -48,6 +48,7 @@ Paseo compiles the TypeScript itself; there is no build step. Installs do not ge
 | --- | --- |
 | `index.server.ts`, `server/` | Swarm runtime, agent tools, board watcher, stall checks |
 | `index.client.tsx`, `client/` | `/paseo-swarm`, the swarm panel, settings |
+| `client/locales/` | Interface text in English and Simplified Chinese |
 | `shared/` | RPC contracts and settings shared by both sides |
 | `tests/` | Unit tests (`node:test` via `tsx`) |
 

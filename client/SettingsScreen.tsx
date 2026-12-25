@@ -14,25 +14,16 @@ import {
 import { StyleSheet, Text } from "react-native";
 import {
   DEFAULT_SWARM_SETTINGS,
+  SWARM_POLL_INTERVAL_OPTIONS,
   SWARM_SETTINGS,
   type SwarmPanelLocation,
-  type SwarmPollInterval,
   type SwarmSettings,
 } from "../shared/settings";
 import { updateCachedSwarmSettings } from "./chrome";
-
-const PANEL_LOCATION_OPTIONS: readonly { label: string; value: SwarmPanelLocation }[] = [
-  { value: "explorer", label: "Explorer (Side panel)" },
-  { value: "workspace", label: "Workspace (Main tab)" },
-];
-
-const POLL_INTERVAL_OPTIONS: readonly { label: string; value: SwarmPollInterval }[] = [
-  { value: "1000", label: "1 second (Fast)" },
-  { value: "2000", label: "2 seconds (Balanced)" },
-  { value: "5000", label: "5 seconds (Low overhead)" },
-];
+import { useI18n } from "./i18n";
 
 export function SettingsScreen({ theme }: PluginSurfaceProps) {
+  const { t } = useI18n();
   const settings = useSettings(SWARM_SETTINGS);
   const toast = useToast();
 
@@ -56,9 +47,9 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         </Text>
         <SettingsCard>
           <SettingsAction
-            label="Could not load Swarm settings"
-            hint="Check host connectivity and try reloading."
-            actionLabel="Retry"
+            label={t("settings.loadFailed")}
+            hint={t("settings.loadFailedHint")}
+            actionLabel={t("retry")}
             onPress={() => {
               void settings.reload();
             }}
@@ -76,15 +67,15 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         </Text>
         <SettingsCard>
           <SettingsAction
-            label="Settings document is invalid"
-            hint="Reset Swarm preferences back to safe defaults."
-            actionLabel="Reset defaults"
+            label={t("settings.invalid")}
+            hint={t("settings.invalidHint")}
+            actionLabel={t("settings.resetDefaults")}
             disabled={settings.saving}
             onPress={() => {
               void settings.reset().then((ok) => {
                 if (ok) {
                   updateCachedSwarmSettings(DEFAULT_SWARM_SETTINGS);
-                  toast.show("Swarm settings reset to defaults", { variant: "success" });
+                  toast.show(t("settings.resetDone"), { variant: "success" });
                 }
               });
             }}
@@ -95,60 +86,65 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   }
 
   const values = settings.values;
+  const locations: { label: string; value: SwarmPanelLocation }[] = [
+    { value: "explorer", label: t("settings.locationExplorer") },
+    { value: "workspace", label: t("settings.locationWorkspace") },
+  ];
+  const pollIntervals = SWARM_POLL_INTERVAL_OPTIONS.map((value) => ({ value, label: t(`settings.poll${value}`) }));
 
   const savePatch = (patch: Partial<SwarmSettings>) => {
     const next: SwarmSettings = { ...values, ...patch };
     updateCachedSwarmSettings(next);
     void settings.save(next, settings.revision).then((ok) => {
       if (!ok) {
-        toast.error("Failed to save Swarm settings");
+        toast.error(t("settings.saveFailed"));
       }
     });
   };
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <SettingsSection title="Panel & Refresh">
+      <SettingsSection title={t("settings.panelSection")}>
         <SettingsCard>
           <SettingsSelect
-            label="Default panel location"
-            hint="Choose where the Swarm Board opens from header buttons, composer pills, and commands."
+            label={t("settings.location")}
+            hint={t("settings.locationHint")}
             value={values.defaultPanelLocation}
-            options={PANEL_LOCATION_OPTIONS}
+            options={locations}
             disabled={settings.saving}
             error={settings.saveError}
             onValueChange={(value) => savePatch({ defaultPanelLocation: value })}
           />
           <SettingsSelect
-            label="Fallback poll interval"
-            hint="Live file watchers push updates immediately; this interval serves as a safety net for member transcripts and status."
+            label={t("settings.poll")}
+            hint={t("settings.pollHint")}
             value={values.pollIntervalMs}
-            options={POLL_INTERVAL_OPTIONS}
+            options={pollIntervals}
             disabled={settings.saving}
             onValueChange={(value) => savePatch({ pollIntervalMs: value })}
           />
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Chrome & Indicators">
+      <SettingsSection title={t("settings.chromeSection")}>
         <SettingsCard>
           <SettingsSwitch
-            label="Workspace header button"
-            hint="Show a live Swarm status button in the workspace header whenever an agent has an active swarm."
+            label={t("settings.headerButton")}
+            hint={t("settings.headerButtonHint")}
             value={values.showHeaderButton}
             disabled={settings.saving}
             onValueChange={(value) => savePatch({ showHeaderButton: value })}
           />
           <SettingsSwitch
-            label="Agent composer pill"
-            hint="Show a compact Swarm pill above the composer for agents participating in a swarm."
+            label={t("settings.pill")}
+            hint={t("settings.pillHint")}
             value={values.showComposerPill}
             disabled={settings.saving}
             onValueChange={(value) => savePatch({ showComposerPill: value })}
           />
           <SettingsSwitch
-            label="Sidebar workspace badge"
-            hint="Display active worker or alert counts beneath workspaces with running swarms."
+            label={t("settings.badge")}
+            hint={t("settings.badgeHint")}
             value={values.showWorkspaceBadge}
             disabled={settings.saving}
             onValueChange={(value) => savePatch({ showWorkspaceBadge: value })}
@@ -156,18 +152,18 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Board Tabs">
+      <SettingsSection title={t("settings.tabsSection")}>
         <SettingsCard>
           <SettingsSwitch
-            label="Show Graph & Replay tab"
-            hint="Visualize @mention interactions and step through board history with timeline replay."
+            label={t("settings.graphTab")}
+            hint={t("settings.graphTabHint")}
             value={values.showGraphTab}
             disabled={settings.saving}
             onValueChange={(value) => savePatch({ showGraphTab: value })}
           />
           <SettingsSwitch
-            label="Show Raw inspector tab"
-            hint="Inspect raw members.json, board.jsonl, plan.json, and view.json files on demand."
+            label={t("settings.rawTab")}
+            hint={t("settings.rawTabHint")}
             value={values.showRawTab}
             disabled={settings.saving}
             onValueChange={(value) => savePatch({ showRawTab: value })}
@@ -175,22 +171,22 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Shortcuts & Maintenance">
+      <SettingsSection title={t("settings.helpSection")}>
         <SettingsCard>
           <SettingsRow
-            label="Start and open"
-            hint="Run /paseo-swarm <task> in any conversation to start a swarm. Open its board from the pill above the composer, or search 'Open Swarm Board' in the Command Center. Antigravity's own /swarm shows here too."
+            label={t("settings.help")}
+            hint={t("settings.helpHint")}
           />
           <SettingsAction
-            label="Reset all preferences"
-            hint="Restore default panel placement, chrome indicators, and refresh cadence."
-            actionLabel="Reset"
+            label={t("settings.reset")}
+            hint={t("settings.resetHint")}
+            actionLabel={t("settings.resetAction")}
             disabled={settings.saving}
             onPress={() => {
               void settings.reset().then((ok) => {
                 if (ok) {
                   updateCachedSwarmSettings(DEFAULT_SWARM_SETTINGS);
-                  toast.show("Swarm settings restored to defaults", { variant: "success" });
+                  toast.show(t("settings.resetDone"), { variant: "success" });
                 }
               });
             }}

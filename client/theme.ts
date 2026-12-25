@@ -11,6 +11,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { statusText, useI18n } from "./i18n";
 
 export interface SwarmTheme {
   readonly colors: PluginTheme["colors"];
@@ -135,6 +136,7 @@ export interface StatusDotProps {
 }
 
 export function StatusDot({ status, theme, size = 8, style }: StatusDotProps) {
+  const { t } = useI18n();
   const radius = size / 2;
   let dotStyle: ViewStyle;
   if (status === "working") {
@@ -174,7 +176,7 @@ export function StatusDot({ status, theme, size = 8, style }: StatusDotProps) {
 
   return createElement(View, {
     style: [styles.dotBase, dotStyle, style],
-    accessibilityLabel: `Status: ${status}`,
+    accessibilityLabel: t("status.label", { status: statusText(t, status) }),
   });
 }
 
@@ -353,128 +355,6 @@ export function EmptyBox({ icon, title, body, theme, action, style }: EmptyBoxPr
 export function formatShortModel(model: string): string {
   const parts = model.trim().split("/");
   return parts.length > 2 ? `${parts[0]}/${parts.at(-1)}` : parts.join("/");
-}
-
-export function parseBoardTime(value: string | number | null | undefined): number | null {
-  if (typeof value === "number") {
-    return Number.isFinite(value) && value > 0 ? value : null;
-  }
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const normalized = trimmed.includes("T") ? trimmed : trimmed.replace(" ", "T");
-  const parsed = Date.parse(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-export function formatDuration(ms: number): string {
-  const sec = Math.max(0, Math.round((Number.isFinite(ms) ? ms : 0) / 1000));
-  if (sec < 60) {
-    return `${sec}s`;
-  }
-  if (sec < 3600) {
-    const mins = Math.floor(sec / 60);
-    const rem = sec % 60;
-    return rem > 0 ? `${mins}m ${String(rem).padStart(2, "0")}s` : `${mins}m`;
-  }
-  if (sec < 86_400) {
-    const hrs = Math.floor(sec / 3600);
-    const mins = Math.floor((sec % 3600) / 60);
-    return mins > 0 ? `${hrs}h ${String(mins).padStart(2, "0")}m` : `${hrs}h`;
-  }
-  const days = Math.floor(sec / 86_400);
-  const hrs = Math.floor((sec % 86_400) / 3600);
-  return hrs > 0 ? `${days}d ${hrs}h` : `${days}d`;
-}
-
-export function formatRelativeTime(
-  value: number | string | null | undefined,
-  nowMs: number = Date.now(),
-): string {
-  const ts = parseBoardTime(value);
-  if (ts === null) {
-    return "";
-  }
-  const diffMs = Math.max(0, nowMs - ts);
-  if (diffMs < 5_000) {
-    return "just now";
-  }
-  const sec = Math.round(diffMs / 1000);
-  if (sec < 60) {
-    return `${sec}s ago`;
-  }
-  const mins = Math.floor(sec / 60);
-  if (mins < 60) {
-    return `${mins}m ago`;
-  }
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) {
-    return `${hrs}h ago`;
-  }
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
-
-let clockFormatter: Intl.DateTimeFormat | null = null;
-let dayClockFormatter: Intl.DateTimeFormat | null = null;
-
-function getClockFormatters(): {
-  clock: Intl.DateTimeFormat | null;
-  dayClock: Intl.DateTimeFormat | null;
-} {
-  if (!clockFormatter && typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function") {
-    try {
-      clockFormatter = new Intl.DateTimeFormat(undefined, {
-        hour: "numeric",
-        minute: "2-digit",
-      });
-      dayClockFormatter = new Intl.DateTimeFormat(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      });
-    } catch {
-      clockFormatter = null;
-      dayClockFormatter = null;
-    }
-  }
-  return { clock: clockFormatter, dayClock: dayClockFormatter };
-}
-
-function isSameCalendarDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
-export function formatClockTime(value: number | string | null | undefined): string {
-  const ts = parseBoardTime(value);
-  if (ts === null) {
-    return typeof value === "string" ? value : "";
-  }
-  const date = new Date(ts);
-  const now = new Date();
-  const { clock, dayClock } = getClockFormatters();
-  if (clock && dayClock) {
-    try {
-      return (isSameCalendarDay(date, now) ? clock : dayClock).format(date);
-    } catch {
-      // Fall through to manual formatting.
-    }
-  }
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  if (isSameCalendarDay(date, now)) {
-    return `${hh}:${mm}`;
-  }
-  return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`;
 }
 
 const styles = StyleSheet.create({

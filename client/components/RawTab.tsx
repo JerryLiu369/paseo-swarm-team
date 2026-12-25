@@ -8,6 +8,7 @@ import {
   type SwarmRawOutput,
   type SwarmSnapshot,
 } from "../../shared/contracts";
+import { type Translate, useI18n } from "../i18n";
 import { EmptyBox, useSwarmTheme } from "../theme";
 
 export interface RawTabProps {
@@ -26,10 +27,10 @@ const RAW_FILES: ReadonlyArray<{ key: RawFileKey; label: string }> = [
   { key: "view", label: "view.json" },
 ];
 
-function formatBytes(content: string): string {
+function formatBytes(t: Translate, content: string): string {
   const len = content.length;
   if (len === 0) return "0 B";
-  if (len < 1024) return `${len} chars`;
+  if (len < 1024) return t("raw.chars", { count: len });
   return `${(len / 1024).toFixed(1)} KB`;
 }
 
@@ -43,6 +44,7 @@ function countLines(content: string): number {
 }
 
 export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProps) {
+  const { t } = useI18n();
   const st = useSwarmTheme(theme);
   const fetchRaw = useRpc(swarmRawRpc);
   const toast = useToast();
@@ -91,15 +93,15 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
 
   const handleCopy = () => {
     if (!content) {
-      toast.show(`${activeFileMeta.label} is empty`, { variant: "info" });
+      toast.show(t("raw.empty", { file: activeFileMeta.label }), { variant: "info" });
       return;
     }
     void copyText(content)
       .then(() => {
-        toast.show(`Copied ${activeFileMeta.label}`, { variant: "success" });
+        toast.show(t("raw.copied", { file: activeFileMeta.label }), { variant: "success" });
       })
       .catch(() => {
-        toast.error(`Failed to copy ${activeFileMeta.label}`);
+        toast.error(t("raw.copyFailed", { file: activeFileMeta.label }));
       });
   };
 
@@ -162,7 +164,7 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
           <Pressable
             onPress={handleCopy}
             disabled={!content}
-            accessibilityLabel={`Copy ${activeFileMeta.label}`}
+            accessibilityLabel={t("raw.copyLabel", { file: activeFileMeta.label })}
             style={({ pressed }) => [
               styles.actionButton,
               {
@@ -174,7 +176,7 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
           >
             <Icon name="Copy" size={13} color={st.colors.foreground} />
             {!compact ? (
-              <Text style={[styles.actionText, { color: st.colors.foreground }]}>Copy</Text>
+              <Text style={[styles.actionText, { color: st.colors.foreground }]}>{t("copy")}</Text>
             ) : null}
           </Pressable>
 
@@ -183,7 +185,7 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
               void loadRaw();
             }}
             disabled={loading}
-            accessibilityLabel="Refresh raw files"
+            accessibilityLabel={t("raw.refreshLabel")}
             style={({ pressed }) => [
               styles.actionButton,
               {
@@ -196,7 +198,7 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
             <Icon name="RefreshCw" size={13} color={st.colors.foreground} />
             {!compact ? (
               <Text style={[styles.actionText, { color: st.colors.foreground }]}>
-                {loading ? "Loading..." : "Refresh"}
+                {loading ? t("raw.loading") : t("raw.refresh")}
               </Text>
             ) : null}
           </Pressable>
@@ -222,8 +224,7 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
             ]}
             numberOfLines={1}
           >
-            {activeFileMeta.label} · {lines} {lines === 1 ? "line" : "lines"} ·{" "}
-            {formatBytes(content)}
+            {[activeFileMeta.label, t("raw.lines", { count: lines }), formatBytes(t, content)].join(" · ")}
           </Text>
           {snapshot.swarmId ? (
             <Text
@@ -233,7 +234,7 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
               ]}
               numberOfLines={1}
             >
-              head #{snapshot.head}
+              {t("raw.head", { seq: snapshot.head })}
             </Text>
           ) : null}
         </View>
@@ -248,11 +249,11 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
         <View style={styles.center}>
           <EmptyBox
             icon="AlertTriangle"
-            title={`Failed to read ${activeFileMeta.label}`}
+            title={t("raw.readFailed", { file: activeFileMeta.label })}
             body={error}
             theme={theme}
             action={{
-              label: "Retry",
+              label: t("retry"),
               onPress: () => {
                 void loadRaw();
               },
@@ -263,8 +264,8 @@ export function RawTab({ agentId, snapshot, theme, compact = false }: RawTabProp
         <View style={styles.center}>
           <EmptyBox
             icon="FileText"
-            title={`${activeFileMeta.label} is empty`}
-            body="This file has not been written for the current swarm yet."
+            title={t("raw.empty", { file: activeFileMeta.label })}
+            body={t("raw.emptyBody")}
             theme={theme}
           />
         </View>

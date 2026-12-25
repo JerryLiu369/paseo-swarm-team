@@ -3,12 +3,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { SwarmMember, SwarmSnapshot } from "../../shared/contracts";
+import { roleText, type Translate, useI18n } from "../i18n";
+import { activityText } from "../server-text";
 import {
   Badge,
   CompactSwitch,
   EmptyBox,
   StatusDot,
-  formatRelativeTime,
   useSwarmTheme,
   formatShortModel,
 } from "../theme";
@@ -41,28 +42,24 @@ function compareMembers(a: SwarmMember, b: SwarmMember): number {
   return a.name.localeCompare(b.name);
 }
 
-function formatStatusWithWake(member: SwarmMember): string {
+function formatStatusWithWake(t: Translate, member: SwarmMember): string {
   if (member.status === "working") {
-    return "Active";
+    return t("members.active");
   }
   if (member.status === "killed") {
-    return "Killed";
+    return t("members.killed");
   }
   const wake = member.wakeMode.trim().toLowerCase();
   if (wake === "mentions" || wake === "mentions_only") {
-    return "Waiting · @mentions";
+    return t("members.waitingMentions");
   }
   if (wake === "any" || wake === "all") {
-    return "Waiting · any post";
+    return t("members.waitingAny");
   }
   if (wake) {
-    return `Waiting · ${member.wakeMode}`;
+    return t("members.waitingOther", { mode: member.wakeMode });
   }
-  return "Waiting";
-}
-
-function pluralize(count: number, singular: string, plural: string = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`;
+  return t("members.waiting");
 }
 
 export function MembersTab({
@@ -72,6 +69,7 @@ export function MembersTab({
   onSelectMember,
   onPrefillComposer,
 }: MembersTabProps) {
+  const { t, relative } = useI18n();
   const st = useSwarmTheme(theme);
   const [showKilled, setShowKilled] = useState(false);
 
@@ -100,9 +98,9 @@ export function MembersTab({
   );
 
   const summaryParts = [
-    `${activeTotal} active`,
-    `${waitingTotal} waiting`,
-    ...(killedCount > 0 ? [`${killedCount} killed`] : []),
+    t("countActive", { count: activeTotal }),
+    t("countWaiting", { count: waitingTotal }),
+    ...(killedCount > 0 ? [t("countKilled", { count: killedCount })] : []),
   ];
 
   return (
@@ -118,7 +116,7 @@ export function MembersTab({
           <CompactSwitch
             value={showKilled}
             onValueChange={setShowKilled}
-            label={`Show killed (${killedCount})`}
+            label={t("members.showKilled", { count: killedCount })}
             theme={theme}
           />
         ) : null}
@@ -127,16 +125,16 @@ export function MembersTab({
       {visibleMembers.length === 0 ? (
         <EmptyBox
           icon="Users"
-          title={killedCount > 0 ? "All members are killed" : "No members yet"}
+          title={killedCount > 0 ? t("members.allKilled") : t("noMembersYet")}
           body={
             killedCount > 0
-              ? "Toggle Show killed to inspect finished or removed workers."
-              : "Members appear here as the coordinator adds workers to the swarm."
+              ? t("members.allKilledBody")
+              : t("members.emptyBody")
           }
           theme={theme}
           action={
             killedCount > 0
-              ? { label: `Show killed (${killedCount})`, onPress: () => setShowKilled(true) }
+              ? { label: t("members.showKilled", { count: killedCount }), onPress: () => setShowKilled(true) }
               : undefined
           }
         />
@@ -156,7 +154,7 @@ export function MembersTab({
               (member.role !== "" && member.role !== "worker");
             const showWorkspaceBadge =
               Boolean(member.workspaceMode) && member.workspaceMode !== "inherit";
-            const lastPostRel = formatRelativeTime(member.lastPostTime);
+            const lastPostRel = relative(member.lastPostTime);
 
             return (
               <View
@@ -183,10 +181,10 @@ export function MembersTab({
                     >
                       {member.name}
                     </Text>
-                    {isYou ? <Badge label="you" theme={theme} tone="accent" /> : null}
+                    {isYou ? <Badge label={t("members.you")} theme={theme} tone="accent" /> : null}
                     {showRoleBadge ? (
                       <Badge
-                        label={member.role}
+                        label={roleText(t, member.role)}
                         theme={theme}
                         tone={member.role === "coordinator" ? "accent" : "neutral"}
                       />
@@ -195,7 +193,12 @@ export function MembersTab({
                       <Badge label={shortModel} theme={theme} tone="neutral" mono />
                     ) : null}
                     {showWorkspaceBadge && member.workspaceMode ? (
-                      <Badge label={member.workspaceMode} theme={theme} tone="neutral" mono />
+                      <Badge
+                        label={member.workspaceMode === "share" ? t("members.ownWorkspace") : member.workspaceMode}
+                        theme={theme}
+                        tone="neutral"
+                        mono
+                      />
                     ) : null}
                   </View>
 
@@ -203,7 +206,7 @@ export function MembersTab({
                     <Pressable
                       onPress={() => onSelectMember(member.name)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Open transcript for ${member.name}`}
+                      accessibilityLabel={t("members.openTranscript", { name: member.name })}
                       style={({ pressed }) => [
                         styles.actionBtn,
                         {
@@ -213,14 +216,14 @@ export function MembersTab({
                     >
                       <Icon name="FileText" size={12} color={st.colors.foreground} />
                       <Text style={[styles.actionBtnText, { color: st.colors.foreground }]}>
-                        Transcript
+                        {t("members.transcript")}
                       </Text>
                     </Pressable>
 
                     <Pressable
                       onPress={() => onPrefillComposer(`@${member.name} `)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Mention ${member.name} in coordinator chat`}
+                      accessibilityLabel={t("members.mentionLabel", { name: member.name })}
                       style={({ pressed }) => [
                         styles.actionBtn,
                         {
@@ -231,7 +234,7 @@ export function MembersTab({
                       ]}
                     >
                       <Text style={[styles.actionBtnText, { color: st.colors.foregroundMuted }]}>
-                        @Mention
+                        {t("members.mention")}
                       </Text>
                     </Pressable>
                   </View>
@@ -239,27 +242,27 @@ export function MembersTab({
 
                 <View style={styles.statsRow}>
                   <Text style={[styles.statText, { color: st.colors.foregroundMuted }]}>
-                    {formatStatusWithWake(member)}
+                    {formatStatusWithWake(t, member)}
                   </Text>
                   <Text style={[styles.statDot, { color: st.faint }]}>·</Text>
                   <Text style={[styles.statText, { color: st.colors.foregroundMuted }]}>
-                    {pluralize(member.steps, "step")}
+                    {t("steps", { count: member.steps })}
                   </Text>
                   <Text style={[styles.statDot, { color: st.faint }]}>·</Text>
                   <Text style={[styles.statText, { color: st.colors.foregroundMuted }]}>
-                    {pluralize(member.posts, "post")}
+                    {t("posts", { count: member.posts })}
                   </Text>
                   {lastPostRel ? (
                     <>
                       <Text style={[styles.statDot, { color: st.faint }]}>·</Text>
                       <Text style={[styles.statText, { color: st.colors.foregroundMuted }]}>
-                        last {lastPostRel}
+                        {t("members.last", { when: lastPostRel })}
                       </Text>
                     </>
                   ) : null}
                   {member.unread > 0 ? (
                     <Badge
-                      label={`${member.unread} unread`}
+                      label={t("unread", { count: member.unread })}
                       theme={theme}
                       tone="accent"
                     />
@@ -283,7 +286,7 @@ export function MembersTab({
                       style={[styles.activityText, { color: st.colors.foreground }]}
                       numberOfLines={2}
                     >
-                      {member.activity}
+                      {activityText(t, member)}
                     </Text>
                   </View>
                 ) : null}
@@ -323,7 +326,7 @@ export function MembersTab({
                           },
                         ]}
                       >
-                        {member.failure.kind === "quota" ? "Quota exhausted" : "Error"}
+                        {member.failure.kind === "quota" ? t("members.quota") : t("members.error")}
                       </Text>
                       <Text
                         style={[styles.calloutText, { color: st.colors.foreground }]}
@@ -348,7 +351,7 @@ export function MembersTab({
                     <Icon name="MessageSquare" size={13} color={st.colors.accent} />
                     <View style={styles.calloutBody}>
                       <Text style={[styles.calloutTitle, { color: st.colors.accent }]}>
-                        Needs input
+                        {t("members.needsInput")}
                       </Text>
                       <Text
                         style={[styles.calloutText, { color: st.colors.foreground }]}

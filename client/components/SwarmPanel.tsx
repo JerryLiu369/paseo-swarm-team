@@ -28,7 +28,8 @@ import {
   updateCachedSwarmSettings,
   type SwarmTabKey,
 } from "../chrome";
-import { EmptyBox, formatRelativeTime, useSwarmTheme } from "../theme";
+import { useI18n } from "../i18n";
+import { EmptyBox, useSwarmTheme } from "../theme";
 import { BoardTab } from "./BoardTab";
 import { GraphTab } from "./GraphTab";
 import { MembersTab } from "./MembersTab";
@@ -110,6 +111,7 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
   const { workspaceId, params, theme, layout, tab, client, navigation } = props;
   const agentId = params?.agentId ?? props.agentId;
   const compact = layout.compact;
+  const { t, relative } = useI18n();
   const st = useSwarmTheme(theme);
   const toast = useToast();
 
@@ -300,14 +302,14 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
         return page.messages.length > 0 || page.offset < before;
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        toast.error(`Failed to load earlier posts: ${message}`);
+        toast.error(t("panel.earlierFailed", { message }));
         return false;
       } finally {
         earlierInFlightRef.current = false;
         setLoadingEarlier(false);
       }
     },
-    [agentId, fetchMessagesPage, mergedSnapshot, toast],
+    [agentId, fetchMessagesPage, mergedSnapshot, t, toast],
   );
 
   const handleLoadAllHistory = useCallback(async () => {
@@ -346,13 +348,13 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
       }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(`Failed to load board history: ${message}`);
+      toast.error(t("panel.historyFailed", { message }));
     } finally {
       earlierInFlightRef.current = false;
       setLoadingAllHistory(false);
       setLoadingEarlier(false);
     }
-  }, [agentId, fetchMessagesPage, mergedSnapshot, toast]);
+  }, [agentId, fetchMessagesPage, mergedSnapshot, t, toast]);
 
   const handleSelectMember = useCallback((memberName: string) => {
     if (!memberName) return;
@@ -384,21 +386,21 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
           .catch(() => {
             // Focus may be rejected if composer tab isn't mounted yet.
           });
-        toast.show("Prefilled coordinator composer", { variant: "success" });
+        toast.show(t("panel.prefilled"), { variant: "success" });
         return;
       }
 
       void copyText(text)
         .then(() => {
-          toast.show("Copied prompt to clipboard (composer unavailable)", {
+          toast.show(t("panel.copiedPrompt"), {
             variant: "info",
           });
         })
         .catch(() => {
-          toast.error("Composer unavailable and clipboard copy failed");
+          toast.error(t("panel.prefillFailed"));
         });
     },
-    [agentId, client, composers, toast],
+    [agentId, client, composers, t, toast],
   );
 
   const selectedMember = useMemo(
@@ -428,25 +430,25 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
     if (hasOverview) {
       items.push({
         key: "overview",
-        label: "Overview",
+        label: t("panel.overview"),
         alertBadge: overviewBadgeCount > 0 ? overviewBadgeCount : undefined,
       });
     }
     items.push({
       key: "board",
-      label: "Board",
+      label: t("panel.board"),
       count: mergedSnapshot?.totalMessages ?? 0,
     });
     items.push({
       key: "members",
-      label: "Members",
+      label: t("panel.members"),
       count: taskWorkerCount,
     });
     if (settings.showGraphTab) {
-      items.push({ key: "graph", label: "Graph" });
+      items.push({ key: "graph", label: t("panel.graph") });
     }
     if (settings.showRawTab) {
-      items.push({ key: "raw", label: "Raw" });
+      items.push({ key: "raw", label: t("panel.raw") });
     }
     return items;
   }, [
@@ -455,6 +457,7 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
     overviewBadgeCount,
     settings.showGraphTab,
     settings.showRawTab,
+    t,
     taskWorkerCount,
   ]);
 
@@ -466,29 +469,32 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
         : st.colors.statusDanger;
   const liveLabel =
     subState.status === "live"
-      ? "Live"
+      ? t("live")
       : subState.status === "connecting"
-        ? "Connecting"
-        : "Offline";
+        ? t("panel.connecting")
+        : t("panel.offline");
 
   const metaParts = useMemo(() => {
     if (!mergedSnapshot?.hasSwarm) return [];
     const parts: string[] =
       mergedSnapshot.state === "stopped"
-        ? ["stopped"]
-        : [`${mergedSnapshot.activeCount} working`, `${mergedSnapshot.waitingCount} waiting`];
+        ? [t("panel.stopped")]
+        : [
+            t("panel.working", { count: mergedSnapshot.activeCount }),
+            t("countWaiting", { count: mergedSnapshot.waitingCount }),
+          ];
     if (mergedSnapshot.killedCount > 0) {
-      parts.push(`${mergedSnapshot.killedCount} killed`);
+      parts.push(t("countKilled", { count: mergedSnapshot.killedCount }));
     }
     if (mergedSnapshot.lastPostTime) {
-      const rel = formatRelativeTime(mergedSnapshot.lastPostTime, nowMs);
-      if (rel) parts.push(`last post ${rel}`);
+      const rel = relative(mergedSnapshot.lastPostTime, nowMs);
+      if (rel) parts.push(t("panel.lastPost", { when: rel }));
     }
     if (mergedSnapshot.member) {
-      parts.push(`you: ${mergedSnapshot.member}`);
+      parts.push(t("panel.you", { name: mergedSnapshot.member }));
     }
     return parts;
-  }, [mergedSnapshot, nowMs]);
+  }, [mergedSnapshot, nowMs, relative, t]);
 
   return (
     <View style={[styles.root, { backgroundColor: st.colors.surface0 }]}>
@@ -509,20 +515,20 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
         <View style={styles.center}>
           <EmptyBox
             icon="AlertTriangle"
-            title="Unable to watch Swarm"
+            title={t("panel.watchFailed")}
             body={subState.error.message}
             theme={theme}
-            action={{ label: "Retry", onPress: handleRefresh }}
+            action={{ label: t("retry"), onPress: handleRefresh }}
           />
         </View>
       ) : !mergedSnapshot && subState.status === "closed" ? (
         <View style={styles.center}>
           <EmptyBox
             icon="WifiOff"
-            title="Swarm stream disconnected"
-            body="The live watcher stopped before sending a snapshot."
+            title={t("panel.disconnected")}
+            body={t("panel.disconnectedBody")}
             theme={theme}
-            action={{ label: "Reconnect", onPress: handleRefresh }}
+            action={{ label: t("panel.reconnect"), onPress: handleRefresh }}
           />
         </View>
       ) : !mergedSnapshot || !mergedSnapshot.hasSwarm ? (
@@ -542,7 +548,7 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
               <View style={styles.titleGroup}>
                 <Icon name="Network" size={15} color={st.colors.foregroundMuted} />
                 <Text style={[styles.title, { color: st.colors.foreground }]} numberOfLines={1}>
-                  Swarm
+                  {t("swarm")}
                 </Text>
                 <View style={[styles.livePill, { backgroundColor: st.fill }]}>
                   <View style={[styles.liveDot, { backgroundColor: liveColor }]} />
@@ -553,7 +559,7 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
               </View>
               <Pressable
                 onPress={handleRefresh}
-                accessibilityLabel="Refresh Swarm status"
+                accessibilityLabel={t("panel.refreshStatus")}
                 style={({ pressed }) => [
                   styles.refreshBtn,
                   {
@@ -569,8 +575,8 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
           <View style={styles.center}>
             <EmptyBox
               icon="Network"
-              title="No swarm in this conversation"
-              body="Run /paseo-swarm <task> to start one. This panel updates automatically."
+              title={t("panel.empty")}
+              body={t("panel.emptyBody")}
               theme={theme}
             />
           </View>
@@ -591,7 +597,7 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
             <View style={styles.headerTopRow}>
               <View style={styles.titleGroup}>
                 <Text style={[styles.title, { color: st.colors.foreground }]} numberOfLines={1}>
-                  {mergedSnapshot.title || "Swarm"}
+                  {mergedSnapshot.title || t("swarm")}
                 </Text>
                 <View style={[styles.livePill, { backgroundColor: st.fill }]}>
                   <View style={[styles.liveDot, { backgroundColor: liveColor }]} />
@@ -606,7 +612,7 @@ export function SwarmPanel(props: PluginAgentPanelProps & SwarmPanelExtraProps) 
               ) : null}
               <Pressable
                 onPress={handleRefresh}
-                accessibilityLabel="Refresh Swarm board"
+                accessibilityLabel={t("panel.refreshBoard")}
                 style={({ pressed }) => [
                   styles.refreshBtn,
                   {

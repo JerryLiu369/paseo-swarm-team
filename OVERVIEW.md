@@ -27,6 +27,8 @@ The panel also shows swarms started by Antigravity CLI itself, read-only.
 
 Requires Paseo 0.22.3 or later. There is nothing to configure. Settings control where the panel opens, which buttons and badges appear, which tabs are shown, and how often the board refreshes.
 
+The interface follows the language set in Paseo: Simplified Chinese when Paseo is in Chinese, English otherwise.
+
 On phones, `/paseo-swarm` in a new session cannot read the model you picked, because Paseo loads plugin composer controls only while the model sheet is open. It opens a short list of your recent setups instead, with the last one you picked first.
 
 ## Data and permissions
@@ -39,5 +41,6 @@ On phones, `/paseo-swarm` in a new session cannot read the model you picked, bec
 
 ## Limits
 
+- Board posts stay in the language the agents write, and the notification about a stalled swarm is always in English.
 - Every worker is a full agent session and uses your provider quota.
 - Stop the swarm before updating the plugin. If tool definitions change while it runs, OpenCode members in the same folder may fail to reopen.

@@ -27,12 +27,13 @@ import {
   type TranscriptStep,
   type TranscriptToolCall,
 } from "../../shared/contracts";
+import { roleText, useI18n } from "../i18n";
+import { activityText } from "../server-text";
 import {
   Badge,
   CompactSwitch,
   EmptyBox,
   StatusDot,
-  formatClockTime,
   useSwarmTheme,
   formatShortModel,
 } from "../theme";
@@ -127,15 +128,16 @@ interface StepItemProps {
 }
 
 function TranscriptStepCard({ step, theme }: StepItemProps) {
+  const { t, clock } = useI18n();
   const st = useSwarmTheme(theme);
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const [systemExpanded, setSystemExpanded] = useState(false);
 
   const normalizedType = step.type.toUpperCase();
-  const timeLabel = formatClockTime(step.timestamp);
+  const timeLabel = clock(step.timestamp);
 
   if (normalizedType === "ERROR_MESSAGE" || (step.error && normalizedType !== "PLANNER_RESPONSE")) {
-    const errorBody = step.error || step.text || "Step failed";
+    const errorBody = step.error || step.text || t("transcript.stepFailed");
     return (
       <View
         style={[
@@ -150,7 +152,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
           <View style={styles.stepMetaLeft}>
             <Icon name="AlertCircle" size={13} color={st.colors.statusDanger} />
             <Text style={[styles.stepKindLabel, { color: st.colors.statusDanger }]}>
-              ERROR · #{step.index}
+              {t("transcript.error")} · #{step.index}
             </Text>
           </View>
           {timeLabel ? (
@@ -186,7 +188,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
         >
           <View style={styles.stepMetaRow}>
             <Text style={[styles.stepKindLabel, { color: st.colors.accent }]}>
-              USER · #{step.index}
+              {t("transcript.user")} · #{step.index}
             </Text>
             {timeLabel ? (
               <Text style={[styles.stepTime, { color: st.colors.foregroundMuted }]}>
@@ -214,7 +216,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
           <View style={styles.stepMetaLeft}>
             <Icon name="Terminal" size={12} color={st.colors.foregroundMuted} />
             <Text style={[styles.stepKindLabel, { color: st.colors.foregroundMuted }]}>
-              SYSTEM · #{step.index}
+              {t("transcript.system")} · #{step.index}
             </Text>
           </View>
           {timeLabel ? (
@@ -240,7 +242,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
             style={styles.inlineToggleBtn}
           >
             <Text style={[styles.inlineToggleText, { color: st.colors.accent }]}>
-              {systemExpanded ? "Show less" : "Show full system message"}
+              {systemExpanded ? t("showLess") : t("transcript.showSystem")}
             </Text>
           </Pressable>
         ) : null}
@@ -269,7 +271,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
         <View style={styles.stepMetaRow}>
           <View style={styles.stepMetaLeft}>
             <Text style={[styles.stepKindLabel, { color: st.colors.foreground }]}>
-              ASSISTANT · #{step.index}
+              {t("transcript.assistant")} · #{step.index}
             </Text>
             {hasStatusPill ? (
               <Badge
@@ -299,7 +301,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
               />
               <Icon name="Brain" size={12} color={st.colors.foregroundMuted} />
               <Text style={[styles.thinkingLabel, { color: st.colors.foregroundMuted }]}>
-                Thinking
+                {t("transcript.thinking")}
               </Text>
               {!thinkingOpen && thinkingPreview ? (
                 <Text
@@ -366,7 +368,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
       <View style={styles.stepMetaRow}>
         <View style={styles.stepMetaLeft}>
           <Text style={[styles.stepKindLabel, { color: st.colors.foregroundMuted }]}>
-            {step.type || "STEP"} · #{step.index}
+            {step.type || t("transcript.step")} · #{step.index}
           </Text>
           {step.status ? <Badge label={step.status.toLowerCase()} theme={theme} /> : null}
         </View>
@@ -400,7 +402,7 @@ function TranscriptStepCard({ step, theme }: StepItemProps) {
           style={styles.inlineToggleBtn}
         >
           <Text style={[styles.inlineToggleText, { color: st.colors.accent }]}>
-            {systemExpanded ? "Show less" : "Show more"}
+            {systemExpanded ? t("showLess") : t("showMore")}
           </Text>
         </Pressable>
       ) : null}
@@ -433,6 +435,7 @@ function MemberHeader({
   onClose,
   onPrefillComposer,
 }: MemberHeaderProps) {
+  const { t } = useI18n();
   const st = useSwarmTheme(theme);
   const toast = useToast();
   const shortModel = member?.model ? formatShortModel(member.model) : "";
@@ -443,9 +446,9 @@ function MemberHeader({
       return;
     }
     void copyText(conversationId)
-      .then(() => toast.show("Copied conversation ID", { variant: "success" }))
-      .catch(() => toast.error("Failed to copy conversation ID"));
-  }, [conversationId, toast]);
+      .then(() => toast.show(t("transcript.copiedId"), { variant: "success" }))
+      .catch(() => toast.error(t("transcript.copyIdFailed")));
+  }, [conversationId, t, toast]);
 
   const handleMention = useCallback(() => {
     if (!onPrefillComposer) {
@@ -465,7 +468,7 @@ function MemberHeader({
           </Text>
           {showRoleBadge && member?.role ? (
             <Badge
-              label={member.role}
+              label={roleText(t, member.role)}
               theme={theme}
               tone={member.role === "coordinator" ? "accent" : "neutral"}
             />
@@ -480,7 +483,7 @@ function MemberHeader({
             <Pressable
               onPress={handleCopyConvId}
               accessibilityRole="button"
-              accessibilityLabel="Copy conversation ID"
+              accessibilityLabel={t("transcript.copyIdLabel")}
               style={({ pressed }) => [
                 styles.headerBtn,
                 { backgroundColor: pressed ? st.fillStrong : st.fill },
@@ -488,7 +491,7 @@ function MemberHeader({
             >
               <Icon name="Copy" size={12} color={st.colors.foreground} />
               <Text style={[styles.headerBtnText, { color: st.colors.foreground }]}>
-                Copy ID
+                {t("transcript.copyId")}
               </Text>
             </Pressable>
           ) : null}
@@ -496,7 +499,7 @@ function MemberHeader({
             <Pressable
               onPress={handleMention}
               accessibilityRole="button"
-              accessibilityLabel={`Mention ${memberName}`}
+              accessibilityLabel={t("transcript.mention", { name: memberName })}
               style={({ pressed }) => [
                 styles.headerBtn,
                 { backgroundColor: pressed ? st.fillStrong : st.fill },
@@ -541,6 +544,7 @@ interface PaseoMemberBodyProps {
 
 /** A member of a Paseo swarm is a Paseo session, so its own chat takes the transcript's place. */
 function PaseoMemberBody({ memberName, member, onOpenAgent, theme, onClose, onPrefillComposer }: PaseoMemberBodyProps) {
+  const { t } = useI18n();
   const st = useSwarmTheme(theme);
   const agentId = member.conversationId;
   return (
@@ -550,7 +554,7 @@ function PaseoMemberBody({ memberName, member, onOpenAgent, theme, onClose, onPr
         member={member}
         status={member.status}
         conversationId={agentId}
-        note={member.activity && member.status === "working" ? member.activity : member.model}
+        note={member.activity && member.status === "working" ? activityText(t, member) : member.model}
         theme={theme}
         onClose={onClose}
         onPrefillComposer={onPrefillComposer}
@@ -561,13 +565,13 @@ function PaseoMemberBody({ memberName, member, onOpenAgent, theme, onClose, onPr
         ) : (
           <EmptyBox
             icon="MessageSquare"
-            title="This app cannot show a chat here"
-            body="Update Paseo, or open the session in its own tab."
+            title={t("transcript.noChat")}
+            body={t("transcript.noChatBody")}
             theme={theme}
             action={
               onOpenAgent
                 ? {
-                    label: "Open session",
+                    label: t("transcript.openSession"),
                     onPress: () => {
                       onClose();
                       onOpenAgent(agentId);
@@ -599,6 +603,7 @@ function WorkerTranscriptBody({
   onClose,
   onPrefillComposer,
 }: WorkerTranscriptBodyProps) {
+  const { t } = useI18n();
   const st = useSwarmTheme(theme);
   const listRef = useRef<NativeFlatList<TranscriptStep> | null>(null);
 
@@ -669,17 +674,19 @@ function WorkerTranscriptBody({
         conversationId={conversationId}
         note={
           totalSteps > steps.length
-            ? `Showing latest ${steps.length} of ${totalSteps} steps`
-            : `${totalSteps} ${totalSteps === 1 ? "step" : "steps"}`
+            ? t("transcript.showing", { shown: steps.length, total: totalSteps })
+            : t("steps", { count: totalSteps })
         }
         badge={
             <Badge
               label={
                 subState.status === "live"
-                  ? "live"
+                  ? t("transcript.live")
                   : subState.status === "connecting"
-                    ? "connecting"
-                    : subState.status
+                    ? t("transcript.connecting")
+                    : subState.status === "error"
+                      ? t("transcript.failed")
+                      : t("transcript.disconnected")
               }
               theme={theme}
               tone={
@@ -701,7 +708,7 @@ function WorkerTranscriptBody({
                   listRef.current?.scrollToEnd({ animated: true });
                 }
               }}
-              label="Follow"
+              label={t("follow")}
               theme={theme}
             />
         }
@@ -714,7 +721,7 @@ function WorkerTranscriptBody({
         <View style={[styles.bannerError, { backgroundColor: st.dangerTint }]}>
           <Icon name="AlertCircle" size={14} color={st.colors.statusDanger} />
           <Text style={[styles.bannerErrorText, { color: st.colors.statusDanger }]}>
-            {subState.error.message || "Failed to stream member transcript"}
+            {subState.error.message || t("transcript.streamFailed")}
           </Text>
         </View>
       ) : null}
@@ -735,8 +742,8 @@ function WorkerTranscriptBody({
       ) : steps.length === 0 ? (
         <EmptyBox
           icon="FileText"
-          title="No transcript steps yet"
-          body="This worker's live transcript will stream here as soon as its first step is recorded."
+          title={t("transcript.empty")}
+          body={t("transcript.emptyBody")}
           theme={theme}
         />
       ) : (
@@ -755,7 +762,7 @@ function WorkerTranscriptBody({
             <Pressable
               onPress={jumpToLatest}
               accessibilityRole="button"
-              accessibilityLabel="Jump to latest step"
+              accessibilityLabel={t("transcript.jumpToLatest")}
               style={({ pressed }) => [
                 styles.latestFab,
                 {
@@ -765,7 +772,7 @@ function WorkerTranscriptBody({
               ]}
             >
               <Icon name="ArrowDown" size={13} color={st.colors.foreground} />
-              <Text style={[styles.latestFabText, { color: st.colors.foreground }]}>Latest</Text>
+              <Text style={[styles.latestFabText, { color: st.colors.foreground }]}>{t("latest")}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -785,8 +792,9 @@ export function WorkerTranscriptModal({
   theme,
   onPrefillComposer,
 }: WorkerTranscriptModalProps) {
+  const { t } = useI18n();
   const isOpen = open && Boolean(memberName);
-  const title = memberName ? `Transcript · ${memberName}` : "Worker Transcript";
+  const title = memberName ? t("transcript.title", { name: memberName }) : t("transcript.titleUnknown");
 
   return (
     <Modal

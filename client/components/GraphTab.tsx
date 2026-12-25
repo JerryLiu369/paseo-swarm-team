@@ -19,14 +19,14 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import type { SwarmMember, SwarmMessage, SwarmSnapshot } from "../../shared/contracts";
+import { clipText, parseBoardTime, wrapTitle } from "../format";
+import { type I18n, roleText, statusText, type Translate, useI18n } from "../i18n";
+import { activityText } from "../server-text";
 import {
   Badge,
   CompactSwitch,
   EmptyBox,
   StatusDot,
-  formatClockTime,
-  formatDuration,
-  parseBoardTime,
   useSwarmTheme,
   withAlpha,
   type SwarmTheme,
@@ -1446,6 +1446,7 @@ function computeHiveData(
   snapshot: SwarmSnapshot,
   allMessages: readonly SwarmMessage[],
   replaySeq: number | null,
+  t: Translate,
 ): {
   leadName: string;
   states: Map<string, HiveBeeState>;
@@ -1708,7 +1709,7 @@ function computeHiveData(
     if (rest.length > 0) {
       cells.push({
         id: "_other",
-        title: "Other",
+        title: t("graph.other"),
         goal: "",
         bees: rest,
         total: rest.length,
@@ -1716,28 +1717,28 @@ function computeHiveData(
       });
     }
   } else {
-    const buckets: Array<[string, (n: string) => boolean]> = [
-      ["Working", (n) => states.get(n)?.st === "working"],
+    const buckets: Array<["working" | "waiting" | "resting" | "done", (n: string) => boolean]> = [
+      ["working", (n) => states.get(n)?.st === "working"],
       [
-        "Waiting",
+        "waiting",
         (n) => {
           const s = states.get(n)?.st;
           return s === "wait" || s === "issue";
         },
       ],
-      ["Resting", (n) => states.get(n)?.st === "idle"],
-      ["Done", settled],
+      ["resting", (n) => states.get(n)?.st === "idle"],
+      ["done", settled],
     ];
-    for (const [title, pick] of buckets) {
+    for (const [bucket, pick] of buckets) {
       const bees = workers.filter(pick);
       if (bees.length > 0) {
         cells.push({
-          id: `_${title}`,
-          title,
+          id: `_${bucket}`,
+          title: t(`graph.${bucket}`),
           goal: "",
           bees,
           total: bees.length,
-          done: title === "Done" ? bees.length : 0,
+          done: bucket === "done" ? bees.length : 0,
           count: bees.length,
         });
       }
@@ -1760,26 +1761,30 @@ function computeHiveData(
   };
 }
 
-function hiveStateLabel(s: HiveBeeState | undefined): string {
+function hiveStateLabel(t: Translate, s: HiveBeeState | undefined): string {
   if (!s) return "";
   switch (s.st) {
     case "working":
-      return s.who ? `Working for @${s.who}` : "Working";
+      return s.who ? t("graph.workingFor", { name: s.who }) : t("graph.working");
     case "wait":
-      return s.who ? `Waiting on @${s.who}` : "Waiting";
+      return s.who ? t("graph.waitingOn", { name: s.who }) : t("graph.waiting");
     case "needs":
-      return "Needs you";
+      return t("needsYou");
     case "issue":
-      return "Stuck";
+      return t("graph.stuck");
     case "done":
-      return "Done";
+      return t("graph.done");
     case "idle":
-      return "Resting";
+      return t("graph.resting");
     case "retired":
-      return "Retired";
+      return t("graph.retired");
     case "unborn":
-      return "Not started";
+      return t("graph.notStarted");
   }
+}
+
+function edgeText(t: Translate, { from, to, direct, viaAll }: { from: string; to: string; direct: number; viaAll: number }) {
+  return viaAll > 0 ? t("graph.edgeViaAll", { from, to, direct, viaAll }) : t("graph.edge", { from, to, direct });
 }
 
 function hexPath(x: number, y: number, r: number, a0Deg: number): string {
@@ -1789,31 +1794,6 @@ function hexPath(x: number, y: number, r: number, a0Deg: number): string {
     d += `${k ? "L" : "M"}${(x + r * Math.cos(a)).toFixed(1)} ${(y + r * Math.sin(a)).toFixed(1)}`;
   }
   return `${d}Z`;
-}
-
-function wrapTitle(text: string, maxChars: number): string[] {
-  const out: string[] = [];
-  let cur = "";
-  for (const word of text.split(/\s+/)) {
-    if (!word) continue;
-    if (cur && cur.length + 1 + word.length > maxChars) {
-      out.push(cur);
-      cur = word;
-    } else {
-      cur = cur ? `${cur} ${word}` : word;
-    }
-  }
-  if (cur) out.push(cur);
-  if (out.length > 2) {
-    out.length = 2;
-    out[1] = `${out[1].slice(0, Math.max(1, out[1].length - 1))}…`;
-  }
-  return out;
-}
-
-function clipStr(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
 }
 
 function computeReplayDelayMs(
@@ -1880,6 +1860,7 @@ function drawExportGraphFrame(
     footerH: number;
     graphOffsetY: number;
     st: SwarmTheme;
+    i18n: I18n;
     title: string;
     model: GraphModel;
     pos: Map<string, NodeBox>;
@@ -1899,6 +1880,7 @@ function drawExportGraphFrame(
     footerH,
     graphOffsetY,
     st,
+    i18n,
     title,
     model,
     pos,
@@ -2181,8 +2163,12 @@ function drawExportGraphFrame(
     ctx.font = `400 11.5px ${font}`;
     ctx.fillStyle = muted;
     const summary = isOverview
-      ? `${totalPosts} ${totalPosts === 1 ? "post" : "posts"} · ${memberCount} ${memberCount === 1 ? "member" : "members"}${totalDurMs > 0 ? ` · ${formatDuration(totalDurMs)}` : ""}`
-      : `Swarm start · ${memberCount} ${memberCount === 1 ? "member" : "members"}`;
+      ? [
+          i18n.t("posts", { count: totalPosts }),
+          i18n.t("members", { count: memberCount }),
+          ...(totalDurMs > 0 ? [i18n.duration(totalDurMs)] : []),
+        ].join(" · ")
+      : `${i18n.t("graph.swarmStart")} · ${i18n.t("members", { count: memberCount })}`;
     ctx.fillText(fitCanvasText(ctx, summary, maxRight - x), x, capY);
   }
 
@@ -2288,6 +2274,7 @@ function drawExportHiveFrame(
     footerH: number;
     graphAreaH: number;
     st: SwarmTheme;
+    i18n: I18n;
     title: string;
     hive: HiveDataResult;
     currentMsg: SwarmMessage | null;
@@ -2309,6 +2296,7 @@ function drawExportHiveFrame(
     footerH,
     graphAreaH,
     st,
+    i18n,
     title,
     hive,
     currentMsg,
@@ -2321,6 +2309,7 @@ function drawExportHiveFrame(
     stepLabel,
     isOverview,
   } = params;
+  const { t } = i18n;
 
   const font = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   const bg = st.colors.surface0;
@@ -2400,12 +2389,12 @@ function drawExportHiveFrame(
   const coordNeeds = states.get(leadName)?.st === "needs";
   const hubFrac = allTot > 0 ? Math.min(1, allDone / allTot) : 0;
   const hubSubLabel = coordNeeds
-    ? "Needs you"
+    ? t("needsYou")
     : allTot > 0
-      ? `${allDone} of ${allTot} done`
-      : `${memberMap.size} ${memberMap.size === 1 ? "member" : "members"}`;
+      ? t("doneOf", { done: allDone, total: allTot })
+      : t("members", { count: memberMap.size });
   const hubSubShort = coordNeeds
-    ? "Needs you"
+    ? t("needsYou")
     : allTot > 0
       ? `${allDone}/${allTot}`
       : `${memberMap.size}`;
@@ -2440,7 +2429,7 @@ function drawExportHiveFrame(
       ctx.textBaseline = "alphabetic";
       ctx.font = `600 12px ${font}`;
       ctx.fillStyle = fg;
-      ctx.fillText("Coordinator", ox, oy + R * 0.44);
+      ctx.fillText(t("coordinator"), ox, oy + R * 0.44);
       ctx.font = `${coordNeeds ? 600 : 400} 11px ${font}`;
       ctx.fillStyle = coordNeeds ? warnCol : muted;
       ctx.fillText(hubSubLabel, ox, oy + R * 0.44 + 15);
@@ -2511,7 +2500,7 @@ function drawExportHiveFrame(
 
     if (mode === "mid") {
       const ty = y - K * R + 15;
-      const titleClipped = clipStr(c.title, Math.floor((R + 8) / 6.2));
+      const titleClipped = clipText(c.title, Math.floor((R + 8) / 6.2));
       const countText = String(c.count ?? `${c.done}/${c.total}`);
       textDraws.push(() => {
         ctx.textAlign = "center";
@@ -2775,7 +2764,7 @@ function drawExportHiveFrame(
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.fillStyle = muted;
-      ctx.fillText(clipStr(n, 11), p.x, p.y + bh / 2 + 2);
+      ctx.fillText(clipText(n, 11), p.x, p.y + bh / 2 + 2);
     }
     ctx.restore();
   }
@@ -2823,8 +2812,8 @@ function drawExportHiveFrame(
   ctx.stroke();
   lx += 19;
   ctx.fillStyle = muted;
-  ctx.fillText("Tasks done", lx, legendY);
-  lx += ctx.measureText("Tasks done").width + 16;
+  ctx.fillText(t("graph.legendDone"), lx, legendY);
+  lx += ctx.measureText(t("graph.legendDone")).width + 16;
 
   // Message sent
   ctx.strokeStyle = withAlpha(infoCol, 0.78);
@@ -2835,8 +2824,8 @@ function drawExportHiveFrame(
   ctx.stroke();
   lx += 19;
   ctx.fillStyle = muted;
-  ctx.fillText("Message sent", lx, legendY);
-  lx += ctx.measureText("Message sent").width + 16;
+  ctx.fillText(t("graph.legendMessage"), lx, legendY);
+  lx += ctx.measureText(t("graph.legendMessage")).width + 16;
 
   // Waiting on
   ctx.save();
@@ -2857,7 +2846,7 @@ function drawExportHiveFrame(
   ctx.fill();
   lx += 23;
   ctx.fillStyle = muted;
-  ctx.fillText("Waiting on", lx, legendY);
+  ctx.fillText(t("graph.legendWaiting"), lx, legendY);
   ctx.restore();
 
   // 4. Footer progress bar + single-line caption
@@ -2897,8 +2886,13 @@ function drawExportHiveFrame(
     ctx.font = `400 11.5px ${font}`;
     ctx.fillStyle = muted;
     const summary = isOverview
-      ? `${allTot > 0 ? `${allDone} of ${allTot} done · ` : ""}${totalPosts} ${totalPosts === 1 ? "post" : "posts"} · ${memberCount} ${memberCount === 1 ? "member" : "members"}${totalDurMs > 0 ? ` · ${formatDuration(totalDurMs)}` : ""}`
-      : `Hive start · ${memberCount} ${memberCount === 1 ? "member" : "members"}`;
+      ? [
+          ...(allTot > 0 ? [t("doneOf", { done: allDone, total: allTot })] : []),
+          t("posts", { count: totalPosts }),
+          t("members", { count: memberCount }),
+          ...(totalDurMs > 0 ? [i18n.duration(totalDurMs)] : []),
+        ].join(" · ")
+      : `${t("graph.hiveStart")} · ${t("members", { count: memberCount })}`;
     ctx.fillText(fitCanvasText(ctx, summary, maxRight - x), x, capY);
   }
 
@@ -2918,6 +2912,8 @@ export function GraphTab({
   onLoadAllHistory,
   loadingHistory = false,
 }: GraphTabProps) {
+  const i18n = useI18n();
+  const { t, duration, clock } = i18n;
   const st = useSwarmTheme(theme);
   const toast = useToast();
   const rawUid = useId();
@@ -3088,8 +3084,8 @@ export function GraphTab({
   const replaySeq = replaying ? (model.current ? model.current.seq : 0) : null;
 
   const hiveData = useMemo(
-    () => computeHiveData(snapshot, allMessages, replaySeq),
-    [snapshot, allMessages, replaySeq],
+    () => computeHiveData(snapshot, allMessages, replaySeq, t),
+    [snapshot, allMessages, replaySeq, t],
   );
 
   // Single-play live pulse when new posts arrive (never re-triggers on identical polls)
@@ -3260,7 +3256,7 @@ export function GraphTab({
         720,
         Math.max(exportView === "hive" ? 560 : 520, Math.round(canvasWidth || 640)),
       );
-      const title = snapshot.title || "Untitled swarm";
+      const title = snapshot.title || t("graph.untitled");
       const allByName = new Map(snapshot.members.map((m) => [m.name, m]));
       const memberCount = snapshot.members.filter(
         (m) => !isHiveRoleMember(m.name, allByName),
@@ -3305,7 +3301,7 @@ export function GraphTab({
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-+|-+$/g, "")
           .slice(0, 48) || "swarm";
-      const pacingTag = `${speed}×${pacing === "real" ? " real" : ""}`;
+      const pacingTag = `${speed}×${pacing === "real" ? ` ${t("graph.realPacing")}` : ""}`;
 
       if (exportView === "hive") {
         interface HivePlanFrame {
@@ -3323,9 +3319,9 @@ export function GraphTab({
         let maxGraphH = 200;
         let tick = 0;
 
-        const liveHive = computeHiveData(snapshot, allMessages, null);
+        const liveHive = computeHiveData(snapshot, allMessages, null, t);
         if (liveHive.memberMap.size === 0) {
-          toast.show("Nothing to export yet", { variant: "info" });
+          toast.show(t("graph.nothingToExport"), { variant: "info" });
           return;
         }
         maxGraphH = Math.max(
@@ -3339,14 +3335,14 @@ export function GraphTab({
             isOverview: true,
             dotT: null,
             animTick: 0,
-            stepLabel: `Hive · ${liveHive.allTot > 0 ? `${liveHive.allDone}/${liveHive.allTot} done` : "Live"}`,
+            stepLabel: `${t("graph.hive")} · ${liveHive.allTot > 0 ? t("done", { done: liveHive.allDone, total: liveHive.allTot }) : t("live")}`,
             delayMs: 1400,
             hive: liveHive,
             currentMsg: null,
           });
         } else {
           // Start frame (seq 0)
-          const h0 = computeHiveData(snapshot, allMessages, 0);
+          const h0 = computeHiveData(snapshot, allMessages, 0, t);
           maxGraphH = Math.max(
             maxGraphH,
             computeHiveCanvasMetrics(h0.cells.length, logicalW).graphH,
@@ -3356,7 +3352,7 @@ export function GraphTab({
             isOverview: false,
             dotT: null,
             animTick: tick++,
-            stepLabel: `Hive · 0/${allMessages.length} · ${pacingTag}`,
+            stepLabel: `${t("graph.hive")} · 0/${allMessages.length} · ${pacingTag}`,
             delayMs: 550,
             hive: h0,
             currentMsg: null,
@@ -3364,7 +3360,7 @@ export function GraphTab({
 
           for (const k of stepKs) {
             const msg = allMessages[k - 1];
-            const hk = computeHiveData(snapshot, allMessages, msg.seq);
+            const hk = computeHiveData(snapshot, allMessages, msg.seq, t);
             maxGraphH = Math.max(
               maxGraphH,
               computeHiveCanvasMetrics(hk.cells.length, logicalW).graphH,
@@ -3373,9 +3369,9 @@ export function GraphTab({
             const msgMs = getMessageTimeMs(msg);
             const elapsedStr =
               firstMsVal !== null && msgMs !== null && msgMs >= firstMsVal
-                ? ` · +${formatDuration(msgMs - firstMsVal)}`
+                ? ` · +${duration(msgMs - firstMsVal)}`
                 : "";
-            const stepLabel = `Hive · #${msg.seq} · ${k}/${allMessages.length}${elapsedStr} · ${pacingTag}`;
+            const stepLabel = `${t("graph.hive")} · #${msg.seq} · ${k}/${allMessages.length}${elapsedStr} · ${pacingTag}`;
 
             const hasBeamTarget =
               hk.beam !== null &&
@@ -3413,7 +3409,7 @@ export function GraphTab({
           }
 
           // Final hold frames on Live state (clearly shows `5 of 5 done` and full green hexes!)
-          const finalLabel = `Hive · ${liveHive.allTot > 0 ? `${liveHive.allDone} of ${liveHive.allTot} done` : `${allMessages.length}/${allMessages.length}`}`;
+          const finalLabel = `${t("graph.hive")} · ${liveHive.allTot > 0 ? t("doneOf", { done: liveHive.allDone, total: liveHive.allTot }) : `${allMessages.length}/${allMessages.length}`}`;
           const finalBuzzing = Array.from(liveHive.states.values()).some(
             (s) => s.st === "working" || s.st === "wait",
           );
@@ -3451,7 +3447,7 @@ export function GraphTab({
         cv.height = totalH;
         const ctx = cv.getContext("2d", { willReadFrequently: true });
         if (!ctx) {
-          toast.error("Canvas 2D unavailable for GIF export");
+          toast.error(t("graph.noCanvas"));
           return;
         }
 
@@ -3464,6 +3460,7 @@ export function GraphTab({
             footerH,
             graphAreaH: maxGraphH,
             st,
+            i18n,
             title,
             hive: fr.hive,
             currentMsg: fr.currentMsg,
@@ -3513,9 +3510,9 @@ export function GraphTab({
         setGifPreview({
           url,
           filename,
-          meta: `Hive · ${logicalW}×${totalH} · ${frames.length} frames · ${kb} KB`,
+          meta: `${t("graph.hive")} · ${logicalW}×${totalH} · ${t("graph.frames", { count: frames.length })} · ${kb} KB`,
         });
-        toast.show(`Exported ${filename} (${kb} KB)`, { variant: "success" });
+        toast.show(t("graph.exported", { file: filename, size: kb }), { variant: "success" });
         return;
       }
 
@@ -3541,7 +3538,7 @@ export function GraphTab({
           hideInactive,
         });
         if (m.nodes.length === 0) {
-          toast.show("Nothing to export yet", { variant: "info" });
+          toast.show(t("graph.nothingToExport"), { variant: "info" });
           return;
         }
         const lay = computeMentionLayout(m.nodes, logicalW, false);
@@ -3550,7 +3547,7 @@ export function GraphTab({
           k: 0,
           isOverview: true,
           dotT: null,
-          stepLabel: "Mentions · Overview",
+          stepLabel: `${t("graph.mentions")} · ${t("graph.overview")}`,
           delayMs: 1200,
           model: m,
           pos: lay.pos,
@@ -3569,7 +3566,7 @@ export function GraphTab({
           k: 0,
           isOverview: false,
           dotT: null,
-          stepLabel: `Mentions · 0 / ${allMessages.length}`,
+          stepLabel: `${t("graph.mentions")} · 0 / ${allMessages.length}`,
           delayMs: 550,
           model: m0,
           pos: l0.pos,
@@ -3632,7 +3629,7 @@ export function GraphTab({
       cv.height = totalH;
       const ctx = cv.getContext("2d", { willReadFrequently: true });
       if (!ctx) {
-        toast.error("Canvas 2D unavailable for GIF export");
+        toast.error(t("graph.noCanvas"));
         return;
       }
 
@@ -3644,6 +3641,7 @@ export function GraphTab({
           footerH,
           graphOffsetY: headerH,
           st,
+          i18n,
           title,
           model: fr.model,
           pos: fr.pos,
@@ -3693,13 +3691,13 @@ export function GraphTab({
       setGifPreview({
         url,
         filename,
-        meta: `Mentions · ${logicalW}×${totalH} · ${frames.length} frames · ${kb} KB`,
+        meta: `${t("graph.mentions")} · ${logicalW}×${totalH} · ${t("graph.frames", { count: frames.length })} · ${kb} KB`,
       });
-      toast.show(`Exported ${filename} (${kb} KB)`, { variant: "success" });
+      toast.show(t("graph.exported", { file: filename, size: kb }), { variant: "success" });
     } catch (err: unknown) {
       if (mountedRef.current) {
         toast.error(
-          `GIF export failed: ${err instanceof Error ? err.message : String(err)}`,
+          t("graph.exportFailed", { message: err instanceof Error ? err.message : String(err) }),
         );
       }
     } finally {
@@ -3714,6 +3712,7 @@ export function GraphTab({
     expandBroadcast,
     exportingGif,
     hideInactive,
+    i18n,
     pacing,
     snapshot,
     speed,
@@ -3845,16 +3844,16 @@ export function GraphTab({
     const coordNeeds = states.get(leadName)?.st === "needs";
     const hubFrac = allTot > 0 ? Math.min(1, allDone / allTot) : 0;
     const hubSubLabel = coordNeeds
-      ? "Needs you"
+      ? t("needsYou")
       : allTot > 0
-        ? `${allDone} of ${allTot} done`
-        : `${memberMap.size} ${memberMap.size === 1 ? "member" : "members"}`;
+        ? t("doneOf", { done: allDone, total: allTot })
+        : t("members", { count: memberMap.size });
     const hubSubShort = coordNeeds
-      ? "Needs you"
+      ? t("needsYou")
       : allTot > 0
         ? `${allDone}/${allTot}`
         : `${memberMap.size}`;
-    const hubTip = `Coordinator · ${hubSubLabel}`;
+    const hubTip = `${t("coordinator")} · ${hubSubLabel}`;
 
     cellSvgs.push(
       createElement(
@@ -3901,7 +3900,7 @@ export function GraphTab({
             fill: st.colors.foreground,
             pointerEvents: "none",
           },
-          "Coordinator",
+          t("coordinator"),
         ),
         createElement(
           "text",
@@ -3947,7 +3946,7 @@ export function GraphTab({
       const frac = c.total > 0 ? Math.min(1, c.done / c.total) : c.done > 0 ? 1 : 0;
       const agg = aggOf(c);
       const isSelected = selCell?.id === c.id;
-      const tip = `${c.title} · ${c.count ?? (c.total ? `${c.done}/${c.total} done` : "no tasks")}${
+      const tip = `${c.title} · ${c.count ?? (c.total ? t("done", { done: c.done, total: c.total }) : t("graph.noTasks"))}${
         c.bees.length
           ? ` · ${c.bees
               .slice(0, 6)
@@ -4055,7 +4054,7 @@ export function GraphTab({
               fill: st.colors.foreground,
               pointerEvents: "none",
             },
-            clipStr(c.title, Math.floor((R + 8) / 6.2)),
+            clipText(c.title, Math.floor((R + 8) / 6.2)),
           ),
           createElement(
             "text",
@@ -4346,7 +4345,7 @@ export function GraphTab({
               ? okCol
               : null;
 
-      const tip = `@${n}${m.role && !queen ? ` · ${m.role}` : ""} · ${hiveStateLabel(s)}${m.activity && s.st === "working" ? `\n${m.activity}` : ""}\nClick to inspect transcript`;
+      const tip = `@${n}${m.role && !queen ? ` · ${roleText(t, m.role)}` : ""} · ${hiveStateLabel(t, s)}${m.activity && s.st === "working" ? `\n${activityText(t, m)}` : ""}\n${t("graph.clickBee")}`;
 
       beeButtons.push(
         createElement(
@@ -4505,7 +4504,7 @@ export function GraphTab({
               {
                 type: "button",
                 disabled: clampedZoom <= 1.001,
-                title: "Zoom out",
+                title: t("graph.zoomOut"),
                 onClick: () => setHiveZoom((z) => Math.max(1, z / 1.6)),
                 style: {
                   border: `1px solid ${st.line}`,
@@ -4525,7 +4524,7 @@ export function GraphTab({
               {
                 type: "button",
                 disabled: clampedZoom >= zmax - 0.001,
-                title: "Zoom in",
+                title: t("graph.zoomIn"),
                 onClick: () => setHiveZoom((z) => Math.min(zmax, z * 1.6)),
                 style: {
                   border: `1px solid ${st.line}`,
@@ -4545,7 +4544,7 @@ export function GraphTab({
               {
                 type: "button",
                 disabled: clampedZoom <= 1.001,
-                title: "Fit whole swarm",
+                title: t("graph.fitAll"),
                 onClick: () => setHiveZoom(1),
                 style: {
                   border: `1px solid ${st.line}`,
@@ -4558,7 +4557,7 @@ export function GraphTab({
                   opacity: clampedZoom <= 1.001 ? 0.4 : 1,
                 },
               },
-              "Fit",
+              t("graph.fit"),
             ),
           )
         : null,
@@ -4594,7 +4593,7 @@ export function GraphTab({
               width: CW,
               height: H,
               role: "img",
-              "aria-label": "Swarm hive map",
+              "aria-label": t("graph.hiveLabel"),
               style: {
                 position: "absolute",
                 inset: 0,
@@ -4643,7 +4642,7 @@ export function GraphTab({
           createElement("span", {
             style: { display: "inline-block", width: "16px", height: "2px", background: okCol },
           }),
-          "Tasks done",
+          t("graph.legendDone"),
         ),
         createElement(
           "span",
@@ -4656,7 +4655,7 @@ export function GraphTab({
               background: withAlpha(infoCol, 0.7),
             },
           }),
-          "Message sent",
+          t("graph.legendMessage"),
         ),
         createElement(
           "span",
@@ -4669,7 +4668,7 @@ export function GraphTab({
               borderTop: `2px dashed ${warnCol}`,
             },
           }),
-          "Waiting on",
+          t("graph.legendWaiting"),
         ),
       ),
       // Selected honeycomb thread card
@@ -4736,14 +4735,14 @@ export function GraphTab({
                     },
                   },
                   selCell.count == null && selCell.total
-                    ? `${selCell.done} of ${selCell.total} done`
-                    : `${selCell.bees.length} ${selCell.bees.length === 1 ? "bee" : "bees"}`,
+                    ? t("doneOf", { done: selCell.done, total: selCell.total })
+                    : t("graph.bees", { count: selCell.bees.length }),
                 ),
                 createElement(
                   "button",
                   {
                     type: "button",
-                    "aria-label": "Close thread card",
+                    "aria-label": t("graph.closeCard"),
                     onClick: () => setSelectedCellId(null),
                     style: {
                       border: `1px solid ${st.line}`,
@@ -4780,7 +4779,7 @@ export function GraphTab({
                     const lp = latestPostByAgent.get(n);
                     const line =
                       m?.activity && s?.st === "working"
-                        ? m.activity
+                        ? activityText(t, m)
                         : lp
                           ? lp.text.replace(/\s+/g, " ").trim().slice(0, 90)
                           : "";
@@ -4863,7 +4862,7 @@ export function GraphTab({
                             flexShrink: 0,
                           },
                         },
-                        hiveStateLabel(s),
+                        hiveStateLabel(t, s),
                       ),
                     );
                   }),
@@ -4877,7 +4876,7 @@ export function GraphTab({
                       color: st.colors.foregroundMuted,
                     },
                   },
-                  "No workers assigned to this thread yet.",
+                  t("graph.noWorkers"),
                 ),
           )
         : null,
@@ -4970,7 +4969,7 @@ export function GraphTab({
             createElement(
               "title",
               null,
-              `${edge.from} → ${edge.to}: ${edge.direct} direct${edge.viaAll > 0 ? `, ${edge.viaAll} via @all` : ""}`,
+              edgeText(t, edge),
             ),
           ),
         ),
@@ -5095,14 +5094,19 @@ export function GraphTab({
 
       const tooltipLines = node.member
         ? [
-            `${node.id} · ${node.member.role}${node.member.model ? ` · ${node.member.model}` : ""}`,
-            `${status} · ${node.member.steps} steps · ${node.member.posts} posts · ${node.member.unread} unread`,
-            ...(ringCount > 0 ? [`${ringCount} unaddressed`] : []),
+            `${node.id} · ${roleText(t, node.member.role)}${node.member.model ? ` · ${node.member.model}` : ""}`,
+            [
+              statusText(t, node.member.status),
+              t("steps", { count: node.member.steps }),
+              t("posts", { count: node.member.posts }),
+              t("unread", { count: node.member.unread }),
+            ].join(" · "),
+            ...(ringCount > 0 ? [t("graph.unaddressed", { count: ringCount })] : []),
             ...(model.broadcasts.get(node.id) ? [`${model.broadcasts.get(node.id)} @all`] : []),
-            ...(node.member.activity && status === "working" ? [node.member.activity] : []),
-            "Click to inspect worker transcript",
+            ...(node.member.activity && status === "working" ? [activityText(t, node.member)] : []),
+            t("graph.clickNode"),
           ]
-        : [`${node.id} (not on roster)`];
+        : [t("graph.notOnRoster", { name: node.id })];
 
       const groupOpacity = isHoverDim ? 0.22 : !isActive ? 0.2 : 1;
 
@@ -5244,7 +5248,7 @@ export function GraphTab({
           height,
           preserveAspectRatio: "xMidYMin meet",
           role: "img",
-          "aria-label": "Who @mentions whom",
+          "aria-label": t("graph.mentionsLabel"),
           style: {
             display: "block",
             width: "100%",
@@ -5340,7 +5344,7 @@ export function GraphTab({
               createElement("path", { d: "M1 4h18", stroke: muted, strokeWidth: 1.5, fill: "none" }),
               createElement("path", { d: "M17 1l5 3-5 3z", fill: muted }),
             ),
-            "@mention, width = count",
+            t("graph.legendMention"),
           ),
           createElement(
             "span",
@@ -5357,7 +5361,7 @@ export function GraphTab({
               }),
               createElement("path", { d: "M17 1l5 3-5 3z", fill: muted }),
             ),
-            "via @all",
+            t("graph.legendViaAll"),
           ),
           createElement(
             "span",
@@ -5376,7 +5380,7 @@ export function GraphTab({
                 strokeDasharray: "2 2",
               }),
             ),
-            "posted with no mention",
+            t("graph.legendNoMention"),
           ),
           createElement(
             "span",
@@ -5396,7 +5400,7 @@ export function GraphTab({
               },
               "@all 2",
             ),
-            "@all posts, drawn by Expand @all",
+            t("graph.legendAll"),
           ),
         ),
         hoveredEdgeObj
@@ -5410,7 +5414,7 @@ export function GraphTab({
                   fontVariantNumeric: "tabular-nums",
                 },
               },
-              `${hoveredEdgeObj.from} → ${hoveredEdgeObj.to}: ${hoveredEdgeObj.direct} direct${hoveredEdgeObj.viaAll > 0 ? `, ${hoveredEdgeObj.viaAll} via @all` : ""}`,
+              edgeText(t, hoveredEdgeObj),
             )
           : null,
       ),
@@ -5425,7 +5429,11 @@ export function GraphTab({
     <View style={styles.nativeContainer}>
       <View style={styles.nativeSection}>
         <Text style={[styles.sectionHeading, { color: st.colors.foregroundMuted }]}>
-          HIVE THREADS ({hiveData.cells.length}) · {hiveData.allDone}/{hiveData.allTot} DONE
+          {t("graph.nativeThreads", {
+            count: hiveData.cells.length,
+            done: hiveData.allDone,
+            total: hiveData.allTot,
+          })}
         </Text>
         <View style={styles.edgeBarList}>
           {hiveData.cells.map((cell) => {
@@ -5499,7 +5507,7 @@ export function GraphTab({
     <View style={styles.nativeContainer}>
       <View style={styles.nativeSection}>
         <Text style={[styles.sectionHeading, { color: st.colors.foregroundMuted }]}>
-          PARTICIPANTS ({model.nodes.length})
+          {t("graph.nativeParticipants", { count: model.nodes.length })}
         </Text>
         <View style={styles.nodePillWrap}>
           {model.nodes.map((node) => {
@@ -5553,13 +5561,13 @@ export function GraphTab({
 
       <View style={styles.nativeSection}>
         <Text style={[styles.sectionHeading, { color: st.colors.foregroundMuted }]}>
-          DIRECTED MENTIONS ({model.edges.length})
+          {t("graph.nativeMentions", { count: model.edges.length })}
         </Text>
         {model.edges.length === 0 ? (
           <Text style={[styles.emptyHint, { color: st.colors.foregroundMuted }]}>
             {replaying && upto === 0
-              ? "Step forward or press Play to watch interactions unfold."
-              : "No directed @mentions yet."}
+              ? t("graph.stepHint")
+              : t("graph.noMentions")}
           </Text>
         ) : (
           <View style={styles.edgeBarList}>
@@ -5636,22 +5644,23 @@ export function GraphTab({
   // =========================================================================
 
   const progressBold = !replaying
-    ? `${total} ${total === 1 ? "post" : "posts"}`
+    ? t("posts", { count: total })
     : `${upto}`;
   const progressRest = (() => {
     if (!replaying) {
       return firstMs !== null && lastMs !== null && lastMs > firstMs
-        ? ` over ${formatDuration(lastMs - firstMs)}`
+        ? t("graph.over", { duration: duration(lastMs - firstMs) })
         : "";
     }
-    const base = ` of ${total}`;
+    const base = t("graph.progress", { total });
     if (!model.current) return base;
-    const clock = curMs !== null ? formatClockTime(curMs) : "";
+    const time = curMs !== null ? clock(curMs) : "";
     const elapsed =
       firstMs !== null && curMs !== null && curMs >= firstMs
-        ? ` (+${formatDuration(curMs - firstMs)})`
+        ? ` (+${duration(curMs - firstMs)})`
         : "";
-    return `${base} · #${model.current.seq}${clock ? ` at ${clock}` : ""}${elapsed}`;
+    const { seq } = model.current;
+    return `${base} · ${time ? t("graph.progressAt", { seq, clock: time }) : `#${seq}`}${elapsed}`;
   })();
 
   const cycleSpeed = () => {
@@ -5669,7 +5678,7 @@ export function GraphTab({
             <Pressable
               onPress={handleStart}
               disabled={total === 0 || replayIdx === 0}
-              accessibilityLabel="Jump to start"
+              accessibilityLabel={t("graph.jumpToStart")}
               style={({ pressed }) => [
                 styles.iconBtn,
                 {
@@ -5683,7 +5692,7 @@ export function GraphTab({
             <Pressable
               onPress={handleStepBack}
               disabled={total === 0 || shownUpto <= 0}
-              accessibilityLabel="Previous post"
+              accessibilityLabel={t("graph.previous")}
               style={({ pressed }) => [
                 styles.iconBtn,
                 {
@@ -5697,7 +5706,7 @@ export function GraphTab({
             <Pressable
               onPress={handleTogglePlay}
               disabled={total === 0}
-              accessibilityLabel={playing ? "Pause replay" : "Play replay"}
+              accessibilityLabel={playing ? t("graph.pause") : t("graph.play")}
               style={({ pressed }) => [
                 styles.iconBtn,
                 {
@@ -5719,7 +5728,7 @@ export function GraphTab({
             <Pressable
               onPress={handleStepForward}
               disabled={!replaying || shownUpto >= total}
-              accessibilityLabel="Next post"
+              accessibilityLabel={t("graph.next")}
               style={({ pressed }) => [
                 styles.iconBtn,
                 {
@@ -5740,8 +5749,8 @@ export function GraphTab({
                 max: Math.max(total, 1),
                 value: total === 0 ? 0 : shownUpto,
                 disabled: total === 0,
-                "aria-label": "Replay position",
-                title: "Scrub through board posts",
+                "aria-label": t("graph.position"),
+                title: t("graph.scrub"),
                 onChange: (ev: { target: { value: string } }) => {
                   const v = Number(ev.target.value);
                   if (Number.isFinite(v)) handleSeek(v);
@@ -5807,7 +5816,7 @@ export function GraphTab({
                 { color: !replaying ? st.colors.foreground : st.colors.foregroundMuted },
               ]}
             >
-              Live
+              {t("live")}
             </Text>
           </Pressable>
         </View>
@@ -5847,7 +5856,7 @@ export function GraphTab({
                     },
                   ]}
                 >
-                  Hive
+                  {t("graph.hive")}
                 </Text>
               </Pressable>
               <Pressable
@@ -5871,7 +5880,7 @@ export function GraphTab({
                     },
                   ]}
                 >
-                  Mentions
+                  {t("graph.mentions")}
                 </Text>
               </Pressable>
             </View>
@@ -5882,13 +5891,13 @@ export function GraphTab({
                 <CompactSwitch
                   value={hideInactive}
                   onValueChange={setHideInactive}
-                  label="Hide inactive"
+                  label={t("graph.hideInactive")}
                   theme={theme}
                 />
                 <CompactSwitch
                   value={expandBroadcast}
                   onValueChange={setExpandBroadcast}
-                  label="Expand @all"
+                  label={t("graph.expandAll")}
                   theme={theme}
                 />
               </View>
@@ -5897,7 +5906,7 @@ export function GraphTab({
             {/* Pacing toggle: Even vs Real-time */}
             <Pressable
               onPress={() => setPacing((p) => (p === "even" ? "real" : "even"))}
-              accessibilityLabel="Toggle replay pacing"
+              accessibilityLabel={t("graph.togglePacing")}
               style={({ pressed }) => [
                 styles.compactChip,
                 {
@@ -5907,7 +5916,7 @@ export function GraphTab({
               ]}
             >
               <Text style={[styles.compactChipText, { color: st.colors.foreground }]}>
-                {pacing === "even" ? "Even pacing" : "Real-time gaps"}
+                {pacing === "even" ? t("graph.evenPacing") : t("graph.realTimeGaps")}
               </Text>
             </Pressable>
 
@@ -5917,8 +5926,8 @@ export function GraphTab({
                 "select",
                 {
                   value: String(speed),
-                  "aria-label": "Replay speed",
-                  title: "Replay speed",
+                  "aria-label": t("graph.speed"),
+                  title: t("graph.speed"),
                   onChange: (ev: { target: { value: string } }) => {
                     const parsed = Number(ev.target.value) as ReplaySpeed;
                     if (REPLAY_SPEEDS.includes(parsed)) setSpeed(parsed);
@@ -5965,7 +5974,7 @@ export function GraphTab({
                   void handleExportGif();
                 }}
                 disabled={exportingGif}
-                accessibilityLabel={`Export ${viewMode === "hive" ? "Hive" : "Mentions"} replay as animated GIF`}
+                accessibilityLabel={t(viewMode === "hive" ? "graph.exportHive" : "graph.exportMentions")}
                 style={({ pressed }) => [
                   styles.compactChip,
                   {
@@ -5977,7 +5986,7 @@ export function GraphTab({
               >
                 <Icon name="Download" size={12} color={st.colors.foregroundMuted} />
                 <Text style={[styles.compactChipText, { color: st.colors.foreground }]}>
-                  {exportingGif ? "Exporting…" : "Export GIF"}
+                  {exportingGif ? t("graph.exporting") : t("graph.exportGif")}
                 </Text>
               </Pressable>
             ) : null}
@@ -6000,7 +6009,7 @@ export function GraphTab({
               >
                 <Icon name="History" size={12} color={st.colors.foregroundMuted} />
                 <Text style={[styles.compactChipText, { color: st.colors.foreground }]}>
-                  {loadingHistory ? "Loading…" : `+${snapshot.messagesOffset} earlier`}
+                  {loadingHistory ? t("graph.loading") : t("graph.earlier", { count: snapshot.messagesOffset })}
                 </Text>
               </Pressable>
             ) : null}
@@ -6021,18 +6030,18 @@ export function GraphTab({
               ? hiveData.memberMap.size === 0
                 ? createElement(EmptyBox, {
                     icon: "Network",
-                    title: "No members yet",
-                    body: "Members will appear here as soon as the swarm spawns workers.",
+                    title: t("noMembersYet"),
+                    body: t("membersWillAppear"),
                     theme,
                   })
                 : renderWebHive()
               : model.nodes.length === 0
                 ? createElement(EmptyBox, {
                     icon: "Network",
-                    title: "No visible members",
+                    title: t("graph.noVisible"),
                     body: hideInactive
-                      ? "All members are inactive or killed. Turn off 'Hide inactive' to see the roster."
-                      : "Members will appear here as soon as the swarm spawns workers.",
+                      ? t("graph.allInactive")
+                      : t("membersWillAppear"),
                     theme,
                   })
                 : renderWebMentionsSvg(),
@@ -6041,8 +6050,8 @@ export function GraphTab({
           hiveData.memberMap.size === 0 ? (
             <EmptyBox
               icon="Network"
-              title="No members yet"
-              body="Members will appear here as soon as the swarm spawns workers."
+              title={t("noMembersYet")}
+              body={t("membersWillAppear")}
               theme={theme}
             />
           ) : (
@@ -6051,11 +6060,11 @@ export function GraphTab({
         ) : model.nodes.length === 0 ? (
           <EmptyBox
             icon="Network"
-            title="No visible members"
+            title={t("graph.noVisible")}
             body={
               hideInactive
-                ? "All members are inactive or killed. Turn off 'Hide inactive' to view the full roster."
-                : "Members will appear here as soon as the swarm spawns workers."
+                ? t("graph.allInactive")
+                : t("membersWillAppear")
             }
             theme={theme}
           />
@@ -6115,7 +6124,7 @@ export function GraphTab({
                     { color: st.colors.foregroundMuted, fontFamily: st.monoFont },
                   ]}
                 >
-                  {formatClockTime(curMs)}
+                  {clock(curMs)}
                 </Text>
               ) : null}
             </View>
@@ -6153,7 +6162,7 @@ export function GraphTab({
               ),
               createElement("img", {
                 src: gifPreview.url,
-                alt: "Exported swarm graph replay",
+                alt: t("graph.exportedAlt"),
                 style: {
                   width: "100%",
                   maxHeight: "60vh",
@@ -6176,7 +6185,7 @@ export function GraphTab({
                 createElement(
                   "span",
                   { style: { fontSize: "12px", color: st.colors.foregroundMuted } },
-                  "Right-click image to save, or click Download.",
+                  t("graph.saveHint"),
                 ),
                 createElement(
                   "a",
@@ -6193,7 +6202,7 @@ export function GraphTab({
                       textDecoration: "none",
                     },
                   },
-                  "Download GIF",
+                  t("graph.download"),
                 ),
               ),
             )}

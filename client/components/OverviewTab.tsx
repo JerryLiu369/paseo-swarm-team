@@ -19,13 +19,12 @@ import {
   type SwarmSnapshot,
   type SwarmSystemAttention,
 } from "../../shared/contracts";
+import { type Translate, useI18n } from "../i18n";
+import { activityText } from "../server-text";
 import {
   Badge,
   EmptyBox,
   StatusDot,
-  formatClockTime,
-  formatDuration,
-  formatRelativeTime,
   useSwarmTheme,
   type BadgeTone,
   type SwarmTheme,
@@ -83,18 +82,18 @@ function isDonePost(msg: SwarmMessage | undefined | null): boolean {
   return Boolean(msg && DONE_POST_RE.test(msg.text.trim()));
 }
 
-function planTaskLabel(state: PlanTaskState): string {
+function planTaskLabel(t: Translate, state: PlanTaskState): string {
   switch (state) {
     case "done":
-      return "Done";
+      return t("overview.taskDone");
     case "active":
-      return "Active";
+      return t("overview.taskActive");
     case "blocked":
-      return "Blocked";
+      return t("overview.taskBlocked");
     case "review":
-      return "In review";
+      return t("overview.taskReview");
     case "queued":
-      return "Queued";
+      return t("overview.taskQueued");
   }
 }
 
@@ -411,6 +410,18 @@ function attentionKindTone(kind: NarratorAttentionKind, severity: NarratorSeveri
   return "neutral";
 }
 
+function attentionText(t: Translate, { kind, member: name }: SwarmSystemAttention, duration: string) {
+  if (kind === "stuck") {
+    return {
+      kind: t("overview.alertStuck"),
+      title: t("overview.stuck", { name }),
+      titleWithTime: duration ? t("overview.stuckFor", { name, duration }) : t("overview.stuck", { name }),
+    };
+  }
+  const title = t(kind === "quota" ? "overview.stepFailedQuota" : "overview.stepFailedError", { name });
+  return { kind: t(kind === "quota" ? "overview.alertQuota" : "overview.alertError"), title, titleWithTime: title };
+}
+
 // ----- Lazy Screenshot Frame Card -----
 
 interface FrameCardProps {
@@ -422,6 +433,7 @@ interface FrameCardProps {
 }
 
 function FrameCard({ agentId, frame, theme, st, onOpenPreview }: FrameCardProps) {
+  const { t, clock } = useI18n();
   const fetchFrameImage = useRpc(swarmFrameImageRpc);
   const cacheKey = `${agentId}:${frame.path}`;
   const cached = frameImageCache.get(cacheKey);
@@ -465,13 +477,13 @@ function FrameCard({ agentId, frame, theme, st, onOpenPreview }: FrameCardProps)
     };
   }, [agentId, cacheKey, fetchFrameImage, frame.path]);
 
-  const timeLabel = formatClockTime(frame.timeMs ?? frame.time);
+  const timeLabel = clock(frame.timeMs ?? frame.time);
 
   return (
     <Pressable
       onPress={() => onOpenPreview(frame, imageState.dataUrl)}
       accessibilityRole="button"
-      accessibilityLabel={`Inspect screenshot: ${frame.caption || fileBasename(frame.path)}`}
+      accessibilityLabel={t("overview.inspectScreenshot", { name: frame.caption || fileBasename(frame.path) })}
       style={({ pressed }) => [
         styles.frameCard,
         {
@@ -493,7 +505,7 @@ function FrameCard({ agentId, frame, theme, st, onOpenPreview }: FrameCardProps)
           <View style={styles.frameThumbFallback}>
             <Icon name="Image" size={20} color={st.faint} />
             <Text style={[styles.frameFallbackText, { color: st.faint }]} numberOfLines={2}>
-              {imageState.error || "Image unavailable"}
+              {imageState.error || t("overview.imageUnavailable")}
             </Text>
           </View>
         )}
@@ -619,6 +631,7 @@ function WebNarratorIframe({
   onPrefillComposer,
   onFallbackToPlain,
 }: WebNarratorIframeProps) {
+  const { t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [frameHeight, setFrameHeight] = useState(320);
 
@@ -656,7 +669,7 @@ function WebNarratorIframe({
           setFrameHeight(Math.max(160, Math.min(2400, Math.ceil(h) + 16)));
         }
       } else if (data.type === "ERROR") {
-        onFallbackToPlain(asStr(data.message, 120) || "Narrator HTML error");
+        onFallbackToPlain(asStr(data.message, 120) || t("overview.narratorHtmlError"));
       } else if (data.type === "NAVIGATE" && isRecord(data.action)) {
         const actionType = asStr(data.action.type, 30);
         if (actionType === "board_post") {
@@ -689,6 +702,7 @@ function WebNarratorIframe({
     onSelectMember,
     onPrefillComposer,
     onFallbackToPlain,
+    t,
   ]);
 
   if (Platform.OS !== "web") {
@@ -700,7 +714,7 @@ function WebNarratorIframe({
       {createElement("iframe", {
         key: htmlKey,
         ref: iframeRef,
-        title: "Narrator overview",
+        title: t("overview.narratorPageTitle"),
         sandbox: "allow-scripts",
         srcDoc,
         style: {
@@ -802,6 +816,7 @@ export function OverviewTab({
   onJumpToSeq,
   onPrefillComposer,
 }: OverviewTabProps) {
+  const { t, duration, relative, clock } = useI18n();
   const st = useSwarmTheme(theme);
   const [useHtmlView, setUseHtmlView] = useState(false);
   const [iframeError, setIframeError] = useState<string | null>(null);
@@ -960,8 +975,8 @@ export function OverviewTab({
       tasks: string[];
     }> = [];
     for (const thread of rawThreads) {
-      const deliverable = thread.tasks.filter((t) =>
-        isDeliverablePlanTask(t, memberByName),
+      const deliverable = thread.tasks.filter((task) =>
+        isDeliverablePlanTask(task, memberByName),
       );
       if (deliverable.length === 0) {
         continue;
@@ -1050,22 +1065,22 @@ export function OverviewTab({
     }
     const state = snapshot.narratorState;
     if (state === "working") {
-      return { label: "updating", tone: "success" };
+      return { label: t("overview.narratorUpdating"), tone: "success" };
     }
     if (state === "waiting") {
-      return { label: "watching", tone: "neutral" };
+      return { label: t("overview.narratorWatching"), tone: "neutral" };
     }
     if (state === "killed") {
-      return { label: "stopped", tone: "neutral", strike: true };
+      return { label: t("overview.narratorStopped"), tone: "neutral", strike: true };
     }
     if (state === "paused") {
       return {
-        label: `paused: ${n.reason === "quota" ? "quota" : "error"}`,
+        label: t(n.reason === "quota" ? "overview.narratorPausedQuota" : "overview.narratorPausedError"),
         tone: "warning",
       };
     }
     return null;
-  }, [snapshot.narrator, snapshot.narratorState]);
+  }, [snapshot.narrator, snapshot.narratorState, t]);
 
   const narratorStale = useMemo(() => {
     const n = snapshot.narrator;
@@ -1091,7 +1106,7 @@ export function OverviewTab({
           <Pressable
             onPress={() => onSelectMember(member?.name ?? taskKey)}
             accessibilityRole="button"
-            accessibilityLabel={`Inspect ${taskKey}`}
+            accessibilityLabel={t("overview.inspectTask", { name: taskKey })}
             style={({ pressed }) => [
               styles.planMemberChip,
               { backgroundColor: pressed ? st.fillStrong : st.fill },
@@ -1116,7 +1131,7 @@ export function OverviewTab({
 
           <View style={styles.planTaskHeaderRight}>
             <Badge
-              label={planTaskLabel(taskState)}
+              label={planTaskLabel(t, taskState)}
               theme={theme}
               tone={planTaskTone(taskState)}
             />
@@ -1158,7 +1173,7 @@ export function OverviewTab({
               style={[styles.planLiveText, { color: st.colors.foregroundMuted }]}
               numberOfLines={1}
             >
-              {member.activity}
+              {activityText(t, member)}
             </Text>
           </View>
         ) : latestPost ? (
@@ -1177,8 +1192,7 @@ export function OverviewTab({
     const isError = item.kind === "error";
     const bg = isError ? st.dangerTint : st.warningTint;
     const toneColor = isError ? st.colors.statusDanger : st.colors.statusWarning;
-    const stuckFor =
-      item.kind === "stuck" && item.since ? ` for ${formatDuration(nowMs - item.since)}` : "";
+    const { kind, title, titleWithTime } = attentionText(t, item, item.since ? duration(nowMs - item.since) : "");
 
     return (
       <View
@@ -1197,9 +1211,9 @@ export function OverviewTab({
           <View style={styles.sysItemTextWrap}>
             <Text style={[styles.sysItemTitle, { color: st.colors.foreground }]}>
               <Text style={[styles.sysItemKind, { color: toneColor }]}>
-                {`${item.kind.toUpperCase()} `}
+                {`${kind} `}
               </Text>
-              {`${item.text}${stuckFor}`}
+              {titleWithTime}
             </Text>
             {item.detail && item.detail !== item.text ? (
               <Text
@@ -1221,13 +1235,11 @@ export function OverviewTab({
             ]}
           >
             <Icon name="FileText" size={11} color={st.colors.foreground} />
-            <Text style={[styles.smallActionText, { color: st.colors.foreground }]}>Inspect</Text>
+            <Text style={[styles.smallActionText, { color: st.colors.foreground }]}>{t("overview.inspect")}</Text>
           </Pressable>
           <Pressable
             onPress={() =>
-              onPrefillComposer(
-                `Please check @${item.member} (${item.kind}): ${item.text}`,
-              )
+              onPrefillComposer(t("overview.checkDraft", { name: item.member, kind, text: title }))
             }
             style={({ pressed }) => [
               styles.smallActionBtn,
@@ -1236,7 +1248,7 @@ export function OverviewTab({
           >
             <Icon name="Send" size={11} color={st.colors.foreground} />
             <Text style={[styles.smallActionText, { color: st.colors.foreground }]}>
-              Tell Coordinator
+              {t("overview.tellCoordinator")}
             </Text>
           </Pressable>
         </View>
@@ -1258,7 +1270,7 @@ export function OverviewTab({
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
               <Text style={[styles.sectionEyebrow, { color: st.colors.foregroundMuted }]}>
-                SYSTEM ATTENTION
+                {t("overview.attentionSection")}
               </Text>
               <Badge
                 label={String(snapshot.systemAttention.length)}
@@ -1277,11 +1289,11 @@ export function OverviewTab({
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
               <Text style={[styles.sectionEyebrow, { color: st.colors.foregroundMuted }]}>
-                SWARM PLAN
+                {t("overview.planSection")}
               </Text>
               {planProgress.total > 0 ? (
                 <Badge
-                  label={`${planProgress.done}/${planProgress.total} done`}
+                  label={t("done", planProgress)}
                   theme={theme}
                   tone={planProgress.done === planProgress.total ? "success" : "neutral"}
                 />
@@ -1310,10 +1322,10 @@ export function OverviewTab({
 
             {filteredPlanThreads.map((thread) => {
               const workingInThread = thread.tasks.filter(
-                (t) => derivePlanTaskState(t) === "active",
+                (task) => derivePlanTaskState(task) === "active",
               ).length;
               const doneInThread = thread.tasks.filter(
-                (t) => derivePlanTaskState(t) === "done",
+                (task) => derivePlanTaskState(task) === "done",
               ).length;
               const allThreadDone =
                 thread.tasks.length > 0 && doneInThread === thread.tasks.length;
@@ -1340,12 +1352,12 @@ export function OverviewTab({
                     </View>
                     <View style={styles.threadBadges}>
                       {workingInThread > 0 ? (
-                        <Badge label={`${workingInThread} active`} theme={theme} tone="success" />
+                        <Badge label={t("countActive", { count: workingInThread })} theme={theme} tone="success" />
                       ) : null}
                       <Badge
                         label={
                           allThreadDone
-                            ? `${doneInThread}/${thread.tasks.length} done`
+                            ? t("done", { done: doneInThread, total: thread.tasks.length })
                             : `${doneInThread}/${thread.tasks.length}`
                         }
                         theme={theme}
@@ -1375,12 +1387,12 @@ export function OverviewTab({
                 >
                   <View style={styles.threadHeader}>
                     <Text style={[styles.threadTitle, { color: st.colors.foreground }]}>
-                      Assigned Tasks
+                      {t("overview.assignedTasks")}
                     </Text>
                     <Badge
                       label={
                         allUngroupedDone
-                          ? `${doneUngrouped}/${ungroupedPlanTasks.length} done`
+                          ? t("done", { done: doneUngrouped, total: ungroupedPlanTasks.length })
                           : `${doneUngrouped}/${ungroupedPlanTasks.length}`
                       }
                       theme={theme}
@@ -1399,7 +1411,7 @@ export function OverviewTab({
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
               <Text style={[styles.sectionEyebrow, { color: st.colors.foregroundMuted }]}>
-                SCREENSHOT TIMELINE
+                {t("overview.screenshotSection")}
               </Text>
               <Badge label={String(snapshot.frames.length)} theme={theme} />
             </View>
@@ -1428,7 +1440,7 @@ export function OverviewTab({
             <View style={styles.narratorTopBar}>
               <View style={styles.narratorTopLeft}>
                 <Text style={[styles.sectionEyebrow, { color: st.colors.foregroundMuted }]}>
-                  NARRATOR VIEW
+                  {t("overview.narratorSection")}
                 </Text>
                 {snapshot.narrator ? (
                   <Pressable onPress={() => onSelectMember(snapshot.narrator!.name)}>
@@ -1445,17 +1457,18 @@ export function OverviewTab({
                     strikethrough={narratorBadge.strike}
                   />
                 ) : null}
-                {narratorStale ? <Badge label="stale" theme={theme} tone="warning" /> : null}
+                {narratorStale ? <Badge label={t("overview.stale")} theme={theme} tone="warning" /> : null}
               </View>
 
               <View style={styles.narratorTopRight}>
                 {snapshot.narrator ? (
                   <Text style={[styles.narratorFresh, { color: st.faint }]}>
-                    {`read #${Math.max(sanitizedView?.asOfSeq ?? 0, snapshot.narrator.lastReadSeq)}${
-                      snapshot.view?.jsonMtime
-                        ? ` · ${formatRelativeTime(snapshot.view.jsonMtime, nowMs)}`
-                        : ""
-                    }`}
+                    {[
+                      t("overview.readTo", {
+                        seq: Math.max(sanitizedView?.asOfSeq ?? 0, snapshot.narrator.lastReadSeq),
+                      }),
+                      ...(snapshot.view?.jsonMtime ? [relative(snapshot.view.jsonMtime, nowMs)] : []),
+                    ].join(" · ")}
                   </Text>
                 ) : null}
                 {canUseWebIframe ? (
@@ -1467,7 +1480,7 @@ export function OverviewTab({
                     ]}
                   >
                     <Text style={[styles.smallActionText, { color: st.colors.foreground }]}>
-                      {useHtmlView ? "Plain view" : "Narrator page"}
+                      {useHtmlView ? t("overview.plainView") : t("overview.narratorPage")}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -1478,8 +1491,8 @@ export function OverviewTab({
               <View style={[styles.noticeBar, { backgroundColor: st.warningTint }]}>
                 <Text style={[styles.noticeText, { color: st.colors.statusWarning }]}>
                   {snapshot.view.jsonError === "too_large"
-                    ? "view.json exceeds 64 KB cap."
-                    : `view.json issue: ${snapshot.view.jsonError}`}
+                    ? t("overview.viewTooLarge")
+                    : t("overview.viewIssue", { error: snapshot.view.jsonError })}
                 </Text>
               </View>
             ) : null}
@@ -1487,7 +1500,7 @@ export function OverviewTab({
             {iframeError ? (
               <View style={[styles.noticeBar, { backgroundColor: st.fill }]}>
                 <Text style={[styles.noticeText, { color: st.colors.foregroundMuted }]}>
-                  {`Showing native plain view (narrator page fallback: ${iframeError})`}
+                  {t("overview.narratorFallback", { error: iframeError })}
                 </Text>
               </View>
             ) : null}
@@ -1535,7 +1548,7 @@ export function OverviewTab({
                 {sanitizedView.attention.length > 0 ? (
                   <View style={styles.narratorSubSection}>
                     <Text style={[styles.subHeading, { color: st.colors.foregroundMuted }]}>
-                      ATTENTION
+                      {t("overview.narratorAttention")}
                     </Text>
                     <View style={styles.subList}>
                       {sanitizedView.attention.map((att) => (
@@ -1548,7 +1561,7 @@ export function OverviewTab({
                         >
                           <View style={styles.narratorItemHead}>
                             <Badge
-                              label={att.kind}
+                              label={t(`narratorKind.${att.kind}`)}
                               theme={theme}
                               tone={attentionKindTone(att.kind, att.severity)}
                             />
@@ -1561,7 +1574,7 @@ export function OverviewTab({
                               onPress={() =>
                                 onPrefillComposer(`user feedback on card ${att.id}: `)
                               }
-                              accessibilityLabel={`Give feedback on ${att.title}`}
+                              accessibilityLabel={t("overview.feedbackLabel", { title: att.title })}
                               style={styles.feedbackIconBtn}
                             >
                               <Icon name="MessageSquare" size={12} color={st.faint} />
@@ -1593,7 +1606,7 @@ export function OverviewTab({
                 {sanitizedView.workstreams.length > 0 ? (
                   <View style={styles.narratorSubSection}>
                     <Text style={[styles.subHeading, { color: st.colors.foregroundMuted }]}>
-                      WORKSTREAMS
+                      {t("overview.workstreams")}
                     </Text>
                     <View style={styles.subList}>
                       {sanitizedView.workstreams.map((ws) => {
@@ -1612,7 +1625,7 @@ export function OverviewTab({
                           >
                             <View style={styles.narratorItemHead}>
                               <Badge
-                                label={displayState}
+                                label={t(`workstream.${displayState}`)}
                                 theme={theme}
                                 tone={workstreamTone(displayState)}
                               />
@@ -1679,7 +1692,7 @@ export function OverviewTab({
                 {sanitizedView.milestones.length > 0 ? (
                   <View style={styles.narratorSubSection}>
                     <Text style={[styles.subHeading, { color: st.colors.foregroundMuted }]}>
-                      MILESTONES
+                      {t("overview.milestones")}
                     </Text>
                     <View style={styles.subList}>
                       {sanitizedView.milestones.map((ms) => (
@@ -1706,7 +1719,7 @@ export function OverviewTab({
                 {sanitizedView.risks.length > 0 ? (
                   <View style={styles.narratorSubSection}>
                     <Text style={[styles.subHeading, { color: st.colors.foregroundMuted }]}>
-                      RISKS
+                      {t("overview.risks")}
                     </Text>
                     <View style={styles.subList}>
                       {sanitizedView.risks.map((risk) => (
@@ -1733,7 +1746,7 @@ export function OverviewTab({
                 {sanitizedView.feedbackAck ? (
                   <View style={[styles.ackBar, { borderTopColor: st.line }]}>
                     <Text style={[styles.ackText, { color: st.colors.foregroundMuted }]}>
-                      {`Last update: “${sanitizedView.feedbackAck.text}”`}
+                      {t("overview.lastUpdate", { text: sanitizedView.feedbackAck.text })}
                     </Text>
                     {sanitizedView.feedbackAck.throughSeq > 0 ? (
                       <Pressable
@@ -1757,8 +1770,8 @@ export function OverviewTab({
               <View style={[styles.noticeBar, { backgroundColor: st.fill }]}>
                 <Text style={[styles.noticeText, { color: st.colors.foregroundMuted }]}>
                   {snapshot.narratorState === "killed"
-                    ? "The narrator was stopped before publishing an overview."
-                    : "The narrator hasn't published an overview yet."}
+                    ? t("overview.narratorNeverPublished")
+                    : t("overview.narratorNotYet")}
                 </Text>
               </View>
             )}
@@ -1768,8 +1781,8 @@ export function OverviewTab({
         {!hasAnyContent ? (
           <EmptyBox
             icon="Layers"
-            title="Overview is getting ready"
-            body="Plan threads, flagged screenshots, alerts, and narrator updates will appear here as the swarm progresses."
+            title={t("overview.empty")}
+            body={t("overview.emptyBody")}
             theme={theme}
           />
         ) : null}
@@ -1777,12 +1790,12 @@ export function OverviewTab({
         {/* 5. Footer */}
         <View style={[styles.footer, { borderTopColor: st.line }]}>
           <Text style={[styles.footerText, { color: st.colors.foregroundMuted }]}>
-            Want to steer this swarm?
+            {t("overview.steer")}
           </Text>
           <Pressable
-            onPress={() => onPrefillComposer("Swarm update: ")}
+            onPress={() => onPrefillComposer(t("overview.updateDraft"))}
             accessibilityRole="button"
-            accessibilityLabel="Message coordinator"
+            accessibilityLabel={t("overview.messageCoordinator")}
             style={({ pressed }) => [
               styles.footerBtn,
               { backgroundColor: pressed ? st.fillStrong : st.fill },
@@ -1790,7 +1803,7 @@ export function OverviewTab({
           >
             <Icon name="Send" size={12} color={st.colors.foreground} />
             <Text style={[styles.footerBtnText, { color: st.colors.foreground }]}>
-              Message Coordinator
+              {t("overview.messageCoordinator")}
             </Text>
           </Pressable>
         </View>
@@ -1804,7 +1817,7 @@ export function OverviewTab({
             setPreviewFrame(null);
           }
         }}
-        title={previewFrame?.frame.caption || (previewFrame ? fileBasename(previewFrame.frame.path) : "Screenshot")}
+        title={previewFrame?.frame.caption || (previewFrame ? fileBasename(previewFrame.frame.path) : t("overview.screenshot"))}
         icon={<Icon name="Image" size={16} color={st.colors.foreground} />}
       >
         <Modal.Content scrollable={false} style={styles.previewModalContent}>
@@ -1820,7 +1833,7 @@ export function OverviewTab({
                 ) : (
                   <EmptyBox
                     icon="Image"
-                    title="Preview unavailable"
+                    title={t("overview.previewUnavailable")}
                     body={fileBasename(previewFrame.frame.path)}
                     theme={theme}
                   />
@@ -1869,7 +1882,7 @@ export function OverviewTab({
                     </Text>
                   </Pressable>
                   <Text style={[styles.previewTime, { color: st.colors.foregroundMuted }]}>
-                    {formatClockTime(previewFrame.frame.timeMs ?? previewFrame.frame.time)}
+                    {clock(previewFrame.frame.timeMs ?? previewFrame.frame.time)}
                   </Text>
                 </View>
                 <Text

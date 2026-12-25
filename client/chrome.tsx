@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { settingsRpc } from "@getpaseo/plugin";
+import { type PluginText, settingsRpc } from "@getpaseo/plugin";
 import type {
   PluginButton,
   PluginButtonMenuEntry,
@@ -9,6 +9,7 @@ import type {
   PluginWorkspaceRowBadgeItemProps,
 } from "@getpaseo/plugin/client";
 import { WorkspaceRowBadge, type WorkspaceRowBadgeTone } from "@getpaseo/plugin/client/ui";
+import { messages, useI18n } from "./i18n";
 import {
   swarmStatusBatchRpc,
   type SwarmSnapshot,
@@ -291,29 +292,28 @@ function formatSwarmRatio(activeCount: number, waitingCount: number): string {
   return `${activeCount}/${liveTotal}`;
 }
 
+function swarmButtonText(detail: string, title: string): { label: PluginText; title: PluginText } {
+  return {
+    label: detail ? messages.message("chrome.label", { detail }) : messages.message("swarm"),
+    title: title ? messages.message("chrome.title", { title }) : messages.message("openBoard"),
+  };
+}
+
 function buildHeaderButtonSpec(
   client: PluginClientContext,
   aggregate: WorkspaceSwarmAggregate,
-): { signature: string; button: PluginButton<string> } {
+): { signature: string; button: PluginButton<PluginText> } {
   const ratio = formatSwarmRatio(aggregate.activeCount, aggregate.waitingCount);
   const hasAttention = aggregate.attentionCount > 0;
   const icon = hasAttention ? "AlertTriangle" : "Network";
-  const label = hasAttention
-    ? ratio
-      ? `Swarm · ${ratio} · ${aggregate.attentionCount}!`
-      : `Swarm · ${aggregate.attentionCount}!`
-    : ratio
-      ? `Swarm · ${ratio}`
-      : "Swarm";
+  const detail = [ratio, hasAttention ? `${aggregate.attentionCount}!` : ""].filter(Boolean).join(" · ");
 
-  const title = aggregate.primaryTitle
-    ? `Swarm: ${aggregate.primaryTitle}`
-    : "Open Swarm Board";
+  const { label, title } = swarmButtonText(detail, aggregate.primaryTitle);
 
   if (aggregate.agents.length <= 1) {
     const agentId = aggregate.primaryAgentId;
     const workspaceId = aggregate.workspaceId;
-    const signature = `action|${icon}|${label}|${title}|${agentId}`;
+    const signature = `action|${icon}|${detail}|${aggregate.primaryTitle}|${agentId}`;
     return {
       signature,
       button: {
@@ -330,17 +330,21 @@ function buildHeaderButtonSpec(
     };
   }
 
-  const items: PluginButtonMenuEntry<string>[] = aggregate.agents.map((item) => {
+  const items: PluginButtonMenuEntry<PluginText>[] = aggregate.agents.map((item) => {
     const itemRatio = formatSwarmRatio(item.summary.activeCount, item.summary.waitingCount);
     const name = item.summary.title || item.agentTitle || item.agentId.slice(0, 8);
-    const suffix =
-      item.summary.attentionCount > 0
-        ? `${itemRatio ? `${itemRatio} · ` : ""}${item.summary.attentionCount} alert`
-        : itemRatio || `${item.summary.head} posts`;
+    const { attentionCount, head } = item.summary;
+    let title: PluginText = `${name} (${itemRatio})`;
+    if (attentionCount > 0) {
+      const prefix = itemRatio ? `${itemRatio} · ` : "";
+      title = messages.message("chrome.menuAlerts", { name, prefix, count: attentionCount });
+    } else if (!itemRatio) {
+      title = messages.message("chrome.menuPosts", { name, count: head });
+    }
     return {
       kind: "item",
       id: `swarm-agent-${item.agentId}`,
-      title: `${name} (${suffix})`,
+      title,
       icon: item.summary.attentionCount > 0 ? "AlertTriangle" : "Network",
       behavior: {
         kind: "action",
@@ -360,7 +364,7 @@ function buildHeaderButtonSpec(
         `${i.agentId}:${i.summary.title}:${i.summary.activeCount}/${i.summary.waitingCount}:${i.summary.attentionCount}`,
     )
     .join(",");
-  const signature = `menu|${icon}|${label}|${title}|${itemSig}`;
+  const signature = `menu|${icon}|${detail}|${aggregate.primaryTitle}|${itemSig}`;
   return {
     signature,
     button: {
@@ -379,20 +383,14 @@ function buildComposerPillSpec(
   client: PluginClientContext,
   agent: TrackedAgent,
   summary: SwarmStatusSummary,
-): { signature: string; button: PluginButton<string> } {
+): { signature: string; button: PluginButton<PluginText> } {
   const ratio =
     summary.state === "stopped" ? "" : formatSwarmRatio(summary.activeCount, summary.waitingCount);
   const hasAttention = summary.attentionCount > 0;
   const icon = hasAttention ? "AlertTriangle" : "Network";
-  const label = hasAttention
-    ? ratio
-      ? `Swarm · ${ratio} · ${summary.attentionCount}!`
-      : `Swarm · ${summary.attentionCount}!`
-    : ratio
-      ? `Swarm · ${ratio}`
-      : "Swarm";
-  const title = summary.title ? `Swarm: ${summary.title}` : "Open Swarm Board";
-  const signature = `pill|${icon}|${label}|${title}|${agent.workspaceId}|${agent.id}`;
+  const detail = [ratio, hasAttention ? `${summary.attentionCount}!` : ""].filter(Boolean).join(" · ");
+  const { label, title } = swarmButtonText(detail, summary.title);
+  const signature = `pill|${icon}|${detail}|${summary.title}|${agent.workspaceId}|${agent.id}`;
   return {
     signature,
     button: {
@@ -413,7 +411,7 @@ function buildComposerPillSpec(
 }
 
 interface ManagedButton {
-  registration: PluginButtonRegistration<string>;
+  registration: PluginButtonRegistration<PluginText>;
   signature: string;
 }
 
@@ -759,6 +757,7 @@ export function startSwarmChromeController(client: PluginClientContext): () => v
 // ---------------------------------------------------------------------------
 
 export function SwarmWorkspaceRowBadge({ workspaceId }: PluginWorkspaceRowBadgeItemProps) {
+  const { t } = useI18n();
   const [showBadge, setShowBadge] = useState(
     () => getCachedSwarmSettings().showWorkspaceBadge,
   );
@@ -786,22 +785,23 @@ export function SwarmWorkspaceRowBadge({ workspaceId }: PluginWorkspaceRowBadgeI
 
   let tone: WorkspaceRowBadgeTone = "muted";
   let icon = "Network";
-  let label = "Swarm";
+  let detail = "";
 
   if (aggregate.attentionCount > 0) {
     tone = "warning";
     icon = "AlertTriangle";
-    label =
+    detail =
       aggregate.activeCount > 0
-        ? `Swarm · ${aggregate.activeCount} active · ${aggregate.attentionCount}!`
-        : `Swarm · ${aggregate.attentionCount} alert${aggregate.attentionCount === 1 ? "" : "s"}`;
+        ? `${t("countActive", { count: aggregate.activeCount })} · ${aggregate.attentionCount}!`
+        : t("chrome.alerts", { count: aggregate.attentionCount });
   } else if (aggregate.activeCount > 0) {
     tone = "success";
-    label = `Swarm · ${aggregate.activeCount} active`;
+    detail = t("countActive", { count: aggregate.activeCount });
   } else if (aggregate.waitingCount > 0) {
     tone = "info";
-    label = `Swarm · ${aggregate.waitingCount} idle`;
+    detail = t("chrome.idle", { count: aggregate.waitingCount });
   }
+  const label = detail ? t("chrome.label", { detail }) : t("swarm");
 
   return (
     <WorkspaceRowBadge

@@ -5,6 +5,8 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { SwarmSnapshot } from "../../shared/contracts";
 import { stopSwarmRpc } from "../../shared/control";
+import { useI18n } from "../i18n";
+import { activityText, errorText } from "../server-text";
 import { StatusDot, useSwarmTheme } from "../theme";
 
 interface SwarmControlProps {
@@ -47,6 +49,7 @@ function ActionButton({ label, onPress, theme, tone, disabled }: ActionButtonPro
 
 /** Stops the swarm after a second confirmation. */
 export function StopSwarmButton({ snapshot, theme }: SwarmControlProps) {
+  const { t } = useI18n();
   const st = useSwarmTheme(theme);
   const toast = useToast();
   const stop = useRpc(stopSwarmRpc);
@@ -61,12 +64,10 @@ export function StopSwarmButton({ snapshot, theme }: SwarmControlProps) {
     setStopping(true);
     try {
       const { archived } = await stop({ swarmId: snapshot.swarmId });
-      toast.show(`Swarm stopped, ${archived.length} worker${archived.length === 1 ? "" : "s"} archived`, {
-        variant: "success",
-      });
+      toast.show(t("stop.stopped", { count: archived.length }), { variant: "success" });
       setOpen(false);
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorText(t, error));
     } finally {
       setStopping(false);
     }
@@ -77,47 +78,45 @@ export function StopSwarmButton({ snapshot, theme }: SwarmControlProps) {
       <Pressable
         onPress={() => setOpen(true)}
         accessibilityRole="button"
-        accessibilityLabel="Stop swarm"
+        accessibilityLabel={t("stop.label")}
         style={({ pressed }) => [
           styles.stopButton,
           { backgroundColor: pressed ? st.fillHover : st.fill, borderColor: st.line },
         ]}
       >
         <Icon name="Square" size={12} color={st.colors.statusDanger} />
-        <Text style={[styles.buttonText, { color: st.colors.foreground }]}>Stop</Text>
+        <Text style={[styles.buttonText, { color: st.colors.foreground }]}>{t("stop.button")}</Text>
       </Pressable>
       <Modal
         open={open}
         onOpenChange={setOpen}
-        title="Stop this swarm?"
+        title={t("stop.title")}
         icon={<Icon name="Square" size={16} color={st.colors.statusDanger} />}
       >
         <Modal.Content>
           <Text style={[styles.text, { color: st.colors.foreground }]}>
-            {workers.length === 0
-              ? "The swarm has no workers left. Stopping it ends this session's role as coordinator."
-              : `This archives ${workers.length === 1 ? "its worker" : `all ${workers.length} workers`}. The board, workspaces, and files are kept.`}
+            {workers.length === 0 ? t("stop.noWorkers") : t("stop.body", { count: workers.length })}
           </Text>
           {running.length > 0 ? (
             <View style={[styles.running, { backgroundColor: st.warningTint }]}>
               <Text style={[styles.text, styles.strong, { color: st.colors.foreground }]}>
-                Still running, and will be interrupted:
+                {t("stop.stillRunning")}
               </Text>
               {running.map((member) => (
                 <View key={member.name} style={styles.runningRow}>
                   <StatusDot status={member.status} theme={theme} size={8} />
                   <Text style={[styles.text, { color: st.colors.foreground }]}>{member.name}</Text>
                   <Text style={[styles.text, styles.activity, { color: st.colors.foregroundMuted }]} numberOfLines={1}>
-                    {member.activity}
+                    {activityText(t, member)}
                   </Text>
                 </View>
               ))}
             </View>
           ) : null}
           <View style={styles.actions}>
-            <ActionButton label="Cancel" onPress={() => setOpen(false)} theme={theme} />
+            <ActionButton label={t("stop.cancel")} onPress={() => setOpen(false)} theme={theme} />
             <ActionButton
-              label={stopping ? "Stopping…" : "Stop swarm"}
+              label={stopping ? t("stop.stopping") : t("stop.label")}
               onPress={() => void handleStop()}
               theme={theme}
               tone="danger"

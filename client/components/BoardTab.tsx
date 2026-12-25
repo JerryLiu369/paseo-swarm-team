@@ -19,13 +19,13 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import type { SwarmMember, SwarmMessage, SwarmSnapshot } from "../../shared/contracts";
+import { parseBoardTime } from "../format";
+import { useI18n } from "../i18n";
 import {
   Badge,
   CompactSwitch,
   EmptyBox,
   StatusDot,
-  formatClockTime,
-  parseBoardTime,
   useSwarmTheme,
   type SwarmTheme,
 } from "../theme";
@@ -317,6 +317,7 @@ export function BoardTab({
   onSelectMember,
   onPrefillComposer,
 }: BoardTabProps) {
+  const { t, clock } = useI18n();
   const st = useSwarmTheme(theme);
   const toast = useToast();
   const listRef = useRef<NativeFlatList<DecoratedMessage> | null>(null);
@@ -586,7 +587,7 @@ export function BoardTab({
         return;
       }
 
-      toast.show(`Post #${seq} was not found`, { variant: "info" });
+      toast.show(t("board.notFound", { seq }), { variant: "info" });
     },
     [
       decoratedMessages,
@@ -596,6 +597,7 @@ export function BoardTab({
       scrollToDecoratedIndex,
       clearFilters,
       onLoadEarlier,
+      t,
       toast,
     ],
   );
@@ -625,7 +627,7 @@ export function BoardTab({
     }
     const inLoaded = snapshot.messages.some((m) => m.seq === pendingJumpSeq);
     if (!inLoaded && snapshot.messagesOffset === 0 && !loadingEarlier) {
-      toast.show(`Post #${pendingJumpSeq} was not found`, { variant: "info" });
+      toast.show(t("board.notFound", { seq: pendingJumpSeq }), { variant: "info" });
       setPendingJumpSeq(null);
     }
     return undefined;
@@ -636,6 +638,7 @@ export function BoardTab({
     snapshot.messagesOffset,
     loadingEarlier,
     scrollToDecoratedIndex,
+    t,
     toast,
   ]);
 
@@ -702,10 +705,10 @@ export function BoardTab({
   const handleCopyPost = useCallback(
     (msg: SwarmMessage) => {
       void copyText(msg.text)
-        .then(() => toast.show(`Copied #${msg.seq}`, { variant: "success" }))
-        .catch(() => toast.error("Failed to copy post"));
+        .then(() => toast.show(t("board.copied", { seq: msg.seq }), { variant: "success" }))
+        .catch(() => toast.error(t("board.copyFailed")));
     },
-    [toast],
+    [t, toast],
   );
 
   const handleScrollToIndexFailed = useCallback(
@@ -741,7 +744,7 @@ export function BoardTab({
       const isExpanded = expandedSeqs.has(message.seq);
       const shownText =
         isLong && !isExpanded ? truncateText(message.text, COLLAPSE_CHAR_LIMIT) : message.text;
-      const clockLabel = formatClockTime(message.timeMs ?? message.time);
+      const clockLabel = clock(message.timeMs ?? message.time);
       const authorOnRoster = memberByName.has(message.agent);
       const showChannelBadge = Boolean(message.channel && message.channel !== "main");
 
@@ -749,7 +752,7 @@ export function BoardTab({
         <View style={styles.rowOuter}>
           {item.showUnreadDividerBefore ? (
             <View style={styles.unreadDivider}>
-              <Text style={[styles.unreadDividerText, { color: st.colors.accent }]}>New</Text>
+              <Text style={[styles.unreadDividerText, { color: st.colors.accent }]}>{t("board.new")}</Text>
               <View
                 style={[styles.unreadDividerLine, { backgroundColor: st.accentBorder }]}
               />
@@ -849,7 +852,7 @@ export function BoardTab({
                   style={styles.msgFooterBtn}
                 >
                   <Text style={[styles.msgMoreText, { color: st.colors.accent }]}>
-                    {isExpanded ? "Show less" : "Show more"}
+                    {isExpanded ? t("showLess") : t("showMore")}
                   </Text>
                 </Pressable>
               ) : null}
@@ -859,27 +862,27 @@ export function BoardTab({
               <Pressable
                 onPress={() => handleCopyPost(message)}
                 accessibilityRole="button"
-                accessibilityLabel={`Copy message #${message.seq}`}
+                accessibilityLabel={t("board.copyLabel", { seq: message.seq })}
                 style={({ pressed }) => [
                   styles.subtleAction,
                   pressed ? { backgroundColor: st.fill } : null,
                 ]}
               >
                 <Icon name="Copy" size={11} color={st.faint} />
-                <Text style={[styles.subtleActionText, { color: st.faint }]}>Copy</Text>
+                <Text style={[styles.subtleActionText, { color: st.faint }]}>{t("copy")}</Text>
               </Pressable>
 
               <Pressable
-                onPress={() => onPrefillComposer(`Re #${message.seq} (@${message.agent}): `)}
+                onPress={() => onPrefillComposer(t("board.replyDraft", { seq: message.seq, agent: message.agent }))}
                 accessibilityRole="button"
-                accessibilityLabel={`Reply to message #${message.seq} via coordinator`}
+                accessibilityLabel={t("board.replyLabel", { seq: message.seq })}
                 style={({ pressed }) => [
                   styles.subtleAction,
                   pressed ? { backgroundColor: st.fill } : null,
                 ]}
               >
                 <Icon name="MessageSquare" size={11} color={st.faint} />
-                <Text style={[styles.subtleActionText, { color: st.faint }]}>Reply</Text>
+                <Text style={[styles.subtleActionText, { color: st.faint }]}>{t("board.reply")}</Text>
               </Pressable>
             </View>
           </View>
@@ -891,6 +894,8 @@ export function BoardTab({
       expandedSeqs,
       memberByName,
       st,
+      t,
+      clock,
       theme,
       memberByLower,
       groupPrefixes,
@@ -921,7 +926,7 @@ export function BoardTab({
             <TextInput
               value={search}
               onChangeText={setSearch}
-              placeholder="Search board posts, @members, #seq…"
+              placeholder={t("board.searchPlaceholder")}
               placeholderTextColor={st.faint}
               style={[styles.searchInput, { color: st.colors.foreground }]}
               autoCapitalize="none"
@@ -931,7 +936,7 @@ export function BoardTab({
               <Pressable
                 onPress={() => setSearch("")}
                 accessibilityRole="button"
-                accessibilityLabel="Clear search"
+                accessibilityLabel={t("board.clearSearch")}
                 style={styles.clearIconBtn}
               >
                 <Icon name="X" size={13} color={st.colors.foregroundMuted} />
@@ -942,7 +947,7 @@ export function BoardTab({
           <Pressable
             onPress={() => setFiltersOpen((prev) => !prev)}
             accessibilityRole="button"
-            accessibilityLabel="Toggle filters"
+            accessibilityLabel={t("board.toggleFilters")}
             style={({ pressed }) => [
               styles.filterToggleBtn,
               {
@@ -991,7 +996,7 @@ export function BoardTab({
                       },
                     ]}
                   >
-                    All channels
+                    {t("board.allChannels")}
                   </Text>
                 </Pressable>
                 {channelsList.map((ch) => {
@@ -1029,9 +1034,9 @@ export function BoardTab({
               <View style={[styles.modeSegment, { backgroundColor: st.fill }]}>
                 {(
                   [
-                    ["any", "Any"],
-                    ["poster", "From"],
-                    ["recipient", "Mentions"],
+                    ["any", t("board.filterAny")],
+                    ["poster", t("board.filterFrom")],
+                    ["recipient", t("board.filterMentions")],
                   ] as const
                 ).map(([mode, label]) => {
                   const active = memberMode === mode;
@@ -1069,7 +1074,7 @@ export function BoardTab({
                       listRef.current?.scrollToEnd({ animated: true });
                     }
                   }}
-                  label="Follow"
+                  label={t("follow")}
                   theme={theme}
                 />
 
@@ -1082,7 +1087,7 @@ export function BoardTab({
                     ]}
                   >
                     <Text style={[styles.clearFiltersText, { color: st.colors.foreground }]}>
-                      Clear filters
+                      {t("clearFilters")}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -1145,14 +1150,14 @@ export function BoardTab({
         {decoratedMessages.length === 0 ? (
           <EmptyBox
             icon="MessageSquare"
-            title={hasActiveFilter ? "No matching posts" : "No board messages yet"}
+            title={hasActiveFilter ? t("board.noMatch") : t("board.empty")}
             body={
               hasActiveFilter
-                ? "Try adjusting your search query or active member/channel filters."
-                : "Posts from the coordinator and workers will appear here in real time."
+                ? t("board.noMatchBody")
+                : t("board.emptyBody")
             }
             theme={theme}
-            action={hasActiveFilter ? { label: "Clear filters", onPress: clearFilters } : undefined}
+            action={hasActiveFilter ? { label: t("clearFilters"), onPress: clearFilters } : undefined}
           />
         ) : (
           <FlatList
@@ -1185,8 +1190,8 @@ export function BoardTab({
                     )}
                     <Text style={[styles.earlierBtnText, { color: st.colors.foreground }]}>
                       {loadingEarlier
-                        ? "Loading earlier posts…"
-                        : `Load earlier posts (${snapshot.messagesOffset} more)`}
+                        ? t("board.loadingEarlier")
+                        : t("board.loadEarlier", { count: snapshot.messagesOffset })}
                     </Text>
                   </Pressable>
                 </View>
@@ -1199,7 +1204,7 @@ export function BoardTab({
           <Pressable
             onPress={handleJumpLatest}
             accessibilityRole="button"
-            accessibilityLabel="Jump to latest post"
+            accessibilityLabel={t("board.jumpToLatest")}
             style={({ pressed }) => [
               styles.latestFab,
               {
@@ -1209,7 +1214,7 @@ export function BoardTab({
             ]}
           >
             <Icon name="ArrowDown" size={13} color={st.colors.foreground} />
-            <Text style={[styles.latestFabText, { color: st.colors.foreground }]}>Latest</Text>
+            <Text style={[styles.latestFabText, { color: st.colors.foreground }]}>{t("latest")}</Text>
           </Pressable>
         ) : null}
       </View>

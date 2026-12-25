@@ -10,9 +10,12 @@ import { Loading, ScrollView, SettingsAction, SettingsCard, SettingsSection, use
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text } from "react-native";
 import { startNewSwarmRpc, startSwarmRpc } from "../shared/control";
+import { messages, type Translate, useI18n } from "./i18n";
+import { errorText } from "./server-text";
 import { recentSetups, type Setup } from "./setups";
 
-const COMMAND = "paseo-swarm";
+const NAME = "paseo-swarm";
+const COMMAND = `/${NAME}`;
 const START_SCREEN_ID = "start";
 
 interface Draft {
@@ -69,11 +72,12 @@ async function startInNewSession(client: PluginClientContext, { workspaceId, tab
 }
 
 async function onSubmit(client: PluginClientContext, { args: task, workspace, workspaceLayout }: PluginWorkspaceCommandContext & { args: string }) {
-  if (!task) throw new Error(`Say what the swarm should do: /${COMMAND} <task>`);
+  const t = ((...args: Parameters<Translate>) => client.i18n.t(messages, ...args)) as Translate;
+  if (!task) throw new Error(t("start.needsTask", { command: COMMAND }));
   const { tabs, focusedTabId } = workspaceLayout.get();
   const tab = tabs.find(({ id }) => id === focusedTabId);
   const agentId = tab?.panelId === "paseo/agent" ? String(tab.params.agentId) : null;
-  if (!tab || (!agentId && tab.panelId !== "paseo/draft")) throw new Error(`Run /${COMMAND} from a session's own chat.`);
+  if (!tab || (!agentId && tab.panelId !== "paseo/draft")) throw new Error(t("start.wrongPlace", { command: COMMAND }));
 
   const draft = { workspaceId: workspace.id, tabId: tab.id, task };
   const composer = agentId ? client.composers({ agentId })[0] : [...drafts.values()].at(-1);
@@ -87,13 +91,14 @@ async function onSubmit(client: PluginClientContext, { args: task, workspace, wo
     else await startInNewSession(client, draft, composer!.agent);
   } catch (error) {
     // Paseo has already cleared the input. Give the task back.
-    composer?.setPrompt(`/${COMMAND} ${task}`);
-    throw error;
+    composer?.setPrompt(`${COMMAND} ${task}`);
+    throw new Error(errorText(t, error), { cause: error });
   }
 }
 
 function createStartScreen(client: PluginClientContext) {
   return function StartScreen({ theme, layout, navigation }: PluginScreenProps) {
+    const { t } = useI18n();
     const paseo = usePaseo();
     const toast = useToast();
     const [draft] = useState(waiting);
@@ -110,7 +115,7 @@ function createStartScreen(client: PluginClientContext) {
     }, [paseo]);
     const container = [styles.container, { padding: layout.compact ? 16 : 24 }];
     const muted = { color: theme.colors.foregroundMuted };
-    if (!draft) return <Text style={[container, muted]}>Run /{COMMAND} &lt;task&gt; in a session.</Text>;
+    if (!draft) return <Text style={[container, muted]}>{t("start.noDraft", { command: COMMAND })}</Text>;
     if (!setups) return <Loading />;
 
     async function start(setup: Setup) {
@@ -120,7 +125,7 @@ function createStartScreen(client: PluginClientContext) {
         waiting = null;
         navigation?.openAgent({ agentId });
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : String(error));
+        toast.error(errorText(t, error));
         setStarting(false);
       }
     }
@@ -130,7 +135,7 @@ function createStartScreen(client: PluginClientContext) {
         <Text selectable style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 }}>
           {draft.task}
         </Text>
-        <SettingsSection title="Run the coordinator on">
+        <SettingsSection title={t("start.runOn")}>
           <SettingsCard>
             {setups.map((setup) => {
               const { provider, model, mode, thinking } = setup;
@@ -140,7 +145,7 @@ function createStartScreen(client: PluginClientContext) {
                   key={`${model} ${hint}`}
                   label={model ?? provider!}
                   hint={hint}
-                  actionLabel="Start"
+                  actionLabel={t("start.start")}
                   disabled={starting}
                   onPress={() => void start(setup)}
                 />
@@ -149,9 +154,7 @@ function createStartScreen(client: PluginClientContext) {
           </SettingsCard>
         </SettingsSection>
         <Text style={muted}>
-          {setups.length === 0
-            ? "No recent sessions to choose from. Send any message in the new session first, then run the command there."
-            : "These are your recent setups. For another model, pick it in the new session first, then run the command again."}
+          {t(setups.length === 0 ? "start.noSetups" : "start.setupsHint")}
         </Text>
       </ScrollView>
     );
@@ -161,13 +164,13 @@ function createStartScreen(client: PluginClientContext) {
 export function addSwarmCommand(client: PluginClientContext) {
   const cleanups = [
     client.addComposerItem({ id: "draft-setup", Component: DraftSetup }),
-    client.addScreen({ id: START_SCREEN_ID, title: "Start a swarm", Component: createStartScreen(client) }),
+    client.addScreen({ id: START_SCREEN_ID, title: messages.message("start.title"), Component: createStartScreen(client) }),
     client.addSlashCommand({
-      name: COMMAND,
+      name: NAME,
       // Not "agent": Paseo hides those in a new session, which has no agent until its first message.
       context: "workspace",
-      description: "Run a task as a swarm of agents, with this session as coordinator",
-      argumentHint: "<task>",
+      description: messages.message("start.description"),
+      argumentHint: messages.message("start.argumentHint"),
       onSubmit: (context) => onSubmit(client, context),
     }),
   ];
