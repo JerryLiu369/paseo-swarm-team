@@ -32,6 +32,7 @@ import {
   transcriptPath,
   withinBrain,
 } from "./agy-resolve";
+import { storedMentions } from "./mentions";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -122,6 +123,8 @@ interface RawBoardMessage {
   channel?: unknown;
   control?: unknown;
   kind?: unknown;
+  /** Only on boards this plugin writes: the members the post woke. */
+  mentions?: unknown;
 }
 
 interface RawMember {
@@ -185,6 +188,7 @@ export interface TranscriptSummary {
   last: LastStepInfo | null;
   idle: boolean;
   background?: boolean;
+  pendingPermission?: boolean;
   replied: boolean;
   replyAsk: string;
   mtime: number;
@@ -1673,6 +1677,7 @@ function computeSystemAttention(
     } else if (
       m.status === "working" &&
       !transcripts.get(m.name)?.summary?.background &&
+      !transcripts.get(m.name)?.summary?.pendingPermission &&
       m.transcriptMtime > 0 &&
       now - m.transcriptMtime > STUCK_MS
     ) {
@@ -1772,7 +1777,10 @@ function processMessageSlice(
       continue;
     }
 
-    const { mentions: msgMentions, all } = mentionsOf(text, names);
+    const recipients = Array.isArray(m.mentions) ? m.mentions.map(String) : undefined;
+    const { mentions: msgMentions, all } = recipients
+      ? storedMentions({ text, kind, mentions: recipients })
+      : mentionsOf(text, names);
     const ch = byChannel ? byChannel(i, text) : null;
     const viaChannel = ch
       ? ch.members.filter((n) => n !== agent && !msgMentions.includes(n))
@@ -1794,7 +1802,7 @@ function processMessageSlice(
 
     if (!isRoleWorker(agent, roster.members[agent])) {
       const direct = new Set([...msgMentions, ...viaChannel]);
-      const targets = new Set(all ? names : msgMentions);
+      const targets = new Set(recipients ?? (all ? names : msgMentions));
       for (const n of direct) targets.add(n);
       targets.delete(agent);
       for (const to of targets) {
@@ -1816,6 +1824,7 @@ function processMessageSlice(
       timeMs,
       mentions: msgMentions,
       all,
+      ...(all && recipients ? { allRecipients: recipients } : {}),
       ...(channel !== MAIN_CHANNEL ? { channel } : {}),
       channelMentions: ch?.channels ?? [],
       citations,
@@ -2106,7 +2115,7 @@ function pinActiveWakeups(
     if (item.control || q.seq <= minWake) continue;
     const from = hiveKey(q.agent);
     if (q.all && !isHiveRole(q.agent)) {
-      for (const key of [...pending.keys()]) claim(key, q.seq, from, i);
+      for (const key of q.allRecipients ?? [...pending.keys()]) claim(key, q.seq, from, i);
       continue;
     }
     for (const t of q.mentions) claim(hiveKey(t), q.seq, from, i);
@@ -2482,7 +2491,10 @@ export function buildSwarmSnapshot(
 
     let unread = Math.max(0, head - lastReadSeq);
     let memberChannels: string[] | undefined;
-    if (derived.channels.length > 0) {
+    if (backend === "paseo") {
+      // A member can post before catching up with everyone else.
+      unread = msgs.filter((msg) => Number(msg.seq) > lastReadSeq && msg.agent !== name).length;
+    } else if (derived.channels.length > 0) {
       const storedRole = typeof m.role === "string" ? m.role : "";
       const current = currentChannels(name, Array.isArray(m.channels) ? m.channels : null, msgs);
       unread = visibleUnread(name, storedRole, current, msgs, lastReadSeq, derived.channels);

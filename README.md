@@ -38,11 +38,14 @@ Open the board from the swarm button in the session header, the composer pill, o
 npm install
 npm run typecheck
 npm test
-paseo plugin add "$PWD"            # load your checkout
-paseo plugin reload paseo-swarm-team   # after editing
+paseo plugin disable paseo-swarm-team  # only if the gallery copy is enabled
+paseo plugin add "$PWD" --id paseo-swarm-team-dev
+paseo plugin reload paseo-swarm-team-dev  # after editing
 ```
 
-Paseo compiles the TypeScript itself; there is no build step. Installs do not get `node_modules`, so plugin code may import only what Paseo provides, types included. `tests/install.test.ts` checks this.
+The checkout and gallery copy share board files and register the same commands. Stop active swarms before switching and enable only one copy at a time. To return to the gallery copy, run `paseo plugin disable paseo-swarm-team-dev` followed by `paseo plugin enable paseo-swarm-team`. Each installation keeps its own panel settings.
+
+Paseo compiles the TypeScript itself. There is no build step. Installs do not get `node_modules`, so plugin code may import only what Paseo provides, types included. `tests/install.test.ts` checks this.
 
 | Path | What it holds |
 | --- | --- |

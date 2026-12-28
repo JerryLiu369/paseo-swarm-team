@@ -54,6 +54,9 @@ export async function resolveLaunch(paseo: PaseoApi, input: LaunchInput) {
   } else if (target.modes?.some((mode) => mode.id === target.defaultModeId && mode.isUnattended)) {
     // Some providers default to full access; that would widen what the user granted.
     modeId = target.modes.find((mode) => !mode.isUnattended && mode.id !== "plan")?.id;
+    if (!modeId) {
+      throw new Error(`You run with permission prompts on, but ${provider} has no non-plan mode that asks. Pick another provider.`);
+    }
   }
 
   if (input.mode && input.mode !== modeId) {

@@ -51,6 +51,8 @@ export const SwarmMessageSchema = z.object({
   timeMs: z.number().nullable(),
   mentions: z.array(z.string()),
   all: z.boolean(),
+  /** Broadcast recipients at posting time, when recorded by Paseo. */
+  allRecipients: z.array(z.string()).optional(),
   channel: z.string().optional(),
   channelMentions: z.array(z.string()),
   citations: z.array(z.number().int()),

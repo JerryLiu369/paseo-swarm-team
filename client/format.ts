@@ -1,4 +1,37 @@
+import type { SwarmMember, SwarmSnapshot } from "../shared/contracts";
 import type { Translate } from "./i18n";
+
+/** Only Antigravity treats names such as reviewer-1 and reviewer-2 as a group. */
+export function recipientGroups(backend: SwarmSnapshot["backend"], roster: readonly Pick<SwarmMember, "name">[]) {
+  const groups = new Map<string, string[]>();
+  if (backend === "paseo") return groups;
+  for (const { name } of roster) {
+    const prefix = /^(.+)-\d+$/.exec(name)?.[1];
+    if (!prefix) continue;
+    const group = groups.get(prefix) ?? [];
+    group.push(name);
+    groups.set(prefix, group);
+  }
+  for (const [prefix, group] of groups) if (group.length < 2) groups.delete(prefix);
+  return groups;
+}
+
+export function recipientNames(names: string[], groups: ReadonlyMap<string, readonly string[]>): string[] {
+  if (!groups.size || names.length < 2) return names;
+  const selected = new Set(names);
+  const collapsed = new Set<string>();
+  const result: string[] = [];
+  for (const name of names) {
+    const prefix = /^(.+)-\d+$/.exec(name)?.[1];
+    if (prefix && groups.get(prefix)?.every((member) => selected.has(member))) {
+      if (!collapsed.has(prefix)) result.push(prefix);
+      collapsed.add(prefix);
+    } else {
+      result.push(name);
+    }
+  }
+  return result;
+}
 
 export function parseBoardTime(value: string | number | null | undefined): number | null {
   if (typeof value === "number") {

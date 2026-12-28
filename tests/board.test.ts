@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,7 +8,7 @@ import { ActivityReader, summarize } from "../server/activity";
 import { boardResolver } from "../server/board";
 import { SwarmRuntime } from "../server/runtime";
 import { COORDINATOR, newMember, Swarm } from "../server/store";
-import { buildSwarmSnapshot, readSwarmStatusSummary } from "../server/swarm-engine";
+import { buildSwarmSnapshot, readSwarmStatusSummary, setLiveSummary } from "../server/swarm-engine";
 import { SwarmSnapshotSchema } from "../shared/contracts";
 
 const start = Date.now();
@@ -110,4 +111,70 @@ test("a swarm of two providers shows live activity, state, and the model in use"
   assert.deepEqual([stopped.state, stopped.swarmId], ["stopped", LEAD]);
   assert.notEqual(buildSwarmSnapshot(root, LEAD, { viewerMember: "author" }).etag, snapshot.etag);
   assert.equal((await resolve(paseo, "33333333-3333-4333-8333-333333333333")).swarm, null);
+});
+
+function boardWith(...names: string[]) {
+  const root = mkdtempSync(path.join(tmpdir(), "board-"));
+  const id = randomUUID();
+  const swarm = Swarm.create(id, newMember({ conversation_id: id, role: "coordinator", model: "claude" }), root);
+  for (const name of names) {
+    swarm.members[name] = newMember({ conversation_id: randomUUID(), role: "worker", model: "agy" });
+  }
+  swarm.saveMembers();
+  return swarm;
+}
+
+test("a worker's own post after an unread post does not inflate the panel count", () => {
+  const swarm = boardWith("author");
+  swarm.append({ agent: COORDINATOR, text: "review notes", mentions: [] });
+  swarm.append({ agent: "author", text: "my findings", mentions: [] });
+  const snap = buildSwarmSnapshot(swarm.root, swarm.id, { viewerMember: "author" });
+  assert.equal(snap.firstUnreadSeq, 1);
+  assert.equal(snap.members.find((m) => m.name === "author")!.unread, 1);
+});
+
+test("waiting for approval for over ten minutes is not a stuck worker", () => {
+  const swarm = boardWith("author");
+  const id = swarm.members.author.conversation_id;
+  const pending = run({ pendingPermissions: [{}] }, [call("run", { type: "shell", command: "make" }, -900)]);
+  setLiveSummary(id, pending);
+  const snap = buildSwarmSnapshot(swarm.root, swarm.id);
+  assert.equal(snap.members.find((m) => m.name === "author")!.activity, "Waiting for your permission");
+  assert.deepEqual(snap.systemAttention, []);
+  setLiveSummary(id, null);
+});
+
+test("Paseo arrows follow stored recipients, including empty lists and briefs", () => {
+  const swarm = boardWith("author", "author-2", "editor");
+  swarm.append({ agent: COORDINATOR, kind: "brief", text: "@editor report to @author and @all", mentions: ["editor"] });
+  swarm.append({ agent: "editor", text: "@author check `@all`", mentions: ["author"] });
+  swarm.append({ agent: "author", text: "Example: `@editor`", mentions: [] });
+  const snap = SwarmSnapshotSchema.parse(buildSwarmSnapshot(swarm.root, swarm.id));
+  assert.deepEqual(snap.messages.map((m) => [m.mentions, m.all]), [[["editor"], false], [["author"], false], [[], false]]);
+  assert.deepEqual(snap.edges.map((e) => [e.from, e.to]), [[COORDINATOR, "editor"], ["editor", "author"]]);
+});
+
+test("agy posts without stored recipients still expand groups and broadcasts from text", () => {
+  const swarm = boardWith("author-1", "author-2", "editor");
+  writeFileSync(path.join(swarm.dir, "swarm.json"), "{}");
+  const post = { seq: 1, agent: COORDINATOR, text: "Ask `@author` and @all" };
+  writeFileSync(path.join(swarm.dir, "board.jsonl"), JSON.stringify(post) + "\n");
+  const snap = SwarmSnapshotSchema.parse(buildSwarmSnapshot(swarm.root, swarm.id));
+  assert.equal(snap.backend, "agy");
+  assert.deepEqual(snap.messages[0].mentions, ["author-1", "author-2"]);
+  assert.equal(snap.messages[0].all, true);
+  assert.equal(snap.messages[0].allRecipients, undefined);
+  assert.equal(snap.edges.find((e) => e.to === "editor")!.viaAll, 1);
+});
+
+test("a broadcast reaches only its original recipients and keeps explicit mentions direct", () => {
+  const swarm = boardWith("author", "editor");
+  swarm.append({ agent: COORDINATOR, text: "@all read this, @author respond", mentions: ["author", "editor"] });
+  swarm.members.later = newMember({ conversation_id: randomUUID(), role: "worker", model: "agy" });
+  swarm.saveMembers();
+  const snap = SwarmSnapshotSchema.parse(buildSwarmSnapshot(swarm.root, swarm.id));
+  assert.deepEqual(snap.edges.map((e) => [e.to, e.direct, e.viaAll]), [["author", 1, 0], ["editor", 0, 1]]);
+  assert.equal(snap.messages[0].all, true);
+  assert.deepEqual(snap.messages[0].mentions, ["author"]);
+  assert.deepEqual(snap.messages[0].allRecipients, ["author", "editor"]);
 });

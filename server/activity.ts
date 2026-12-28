@@ -84,7 +84,7 @@ export function summarize(
     }
   }
   if (agent.pendingPermissions?.length) {
-    Object.assign(summary, { activity: "Waiting for your permission", activityKind: "tool" });
+    Object.assign(summary, { activity: "Waiting for your permission", activityKind: "tool", pendingPermission: true });
   }
 
   if (summary.idle) {

@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { parseMentions } from "../server/mentions";
 import { recentSetups } from "../client/setups";
 import { SwarmRuntime } from "../server/runtime";
+import { Swarm } from "../server/store";
 
 const MODES = {
   claude: { defaultModeId: "auto", modes: [{ id: "auto" }, { id: "bypass", isUnattended: true }] },
   agy: { defaultModeId: "full", modes: [{ id: "default" }, { id: "plan" }, { id: "full", isUnattended: true }] },
   opencode: { defaultModeId: null, modes: [{ id: "build" }] },
+  restricted: { defaultModeId: "full", modes: [{ id: "plan" }, { id: "full", isUnattended: true }] },
 } as Record<string, any>;
 
 function setup(coordinator: Record<string, unknown> = {}) {
@@ -20,6 +22,19 @@ function setup(coordinator: Record<string, unknown> = {}) {
   const agents = new Map<string, any>();
   const sent: { to: string; text: string; options: any }[] = [];
   const capabilities = { tools: true, disabledTools: [] as string[], appendSystemPrompt: true, mcpServers: true };
+  let nextSend: (() => Promise<void>) | undefined;
+  const pauseSend = (error?: Error) => {
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    const started = new Promise<void>((resolve) => {
+      nextSend = async () => {
+        resolve();
+        await paused;
+        if (error) throw error;
+      };
+    });
+    return { started, resume };
+  };
   const open = (id: string) => {
     if (runtime.identify(id, agents.get(id).metadata)) runtime.noteOpen(id, capabilities);
   };
@@ -32,8 +47,17 @@ function setup(coordinator: Record<string, unknown> = {}) {
       agents.get(id).metadata = metadata;
     },
     reload: async () => open(id),
-    send: async (text: string, options: any) => void sent.push({ to: id, text, options }),
-    archive: async () => void (agents.get(id).archived = true),
+    send: async (text: string, options: any) => {
+      const pause = nextSend;
+      nextSend = undefined;
+      if (pause) await pause();
+      sent.push({ to: id, text, options });
+    },
+    archive: async () => {
+      const agent = agents.get(id);
+      if (agent.archiveError) throw agent.archiveError;
+      agent.archived = true;
+    },
   });
   const paseo = {
     agents: { ref },
@@ -64,7 +88,7 @@ function setup(coordinator: Record<string, unknown> = {}) {
     return found;
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-  return { root, runtime, agents, sent, notices, capabilities, who, settle };
+  return { root, runtime, agents, sent, notices, capabilities, who, settle, pauseSend, paseo };
 }
 
 async function team(coordinator?: Record<string, unknown>) {
@@ -103,6 +127,15 @@ test("a session with prompts on never yields an unattended worker", async () => 
   await s.runtime.add(s.who("coordinator"), { name: "gem", brief: "b", model: "agy/neon" });
   assert.equal(s.agents.get("id-gem").currentModeId, "default");
   await assert.rejects(s.runtime.add(s.who("coordinator"), { name: "x", brief: "b", mode: "bypass" }), /cannot choose/);
+});
+
+test("a prompting caller cannot add a worker with only full access and plan modes", async () => {
+  const s = await team({ currentModeId: "auto" });
+  await assert.rejects(
+    s.runtime.add(s.who("coordinator"), { name: "writer", brief: "write it", model: "restricted/model" }),
+    /permission prompts.*restricted/,
+  );
+  assert.equal(s.agents.has("id-writer"), false);
 });
 
 test("OpenCode with auto_accept counts as unattended", async () => {
@@ -175,6 +208,18 @@ test("reading ahead does not mark skipped posts as read", async () => {
   assert.equal(s.who("verifier").swarm.members.verifier.last_read_seq, 2);
 });
 
+test("an unread page skips the reader's posts but explicit history includes them", async () => {
+  const s = await team();
+  s.runtime.post(s.who("author"), "review notes");
+  s.runtime.post(s.who("verifier"), "my findings");
+  const verifier = s.who("verifier");
+  const page = s.runtime.read(verifier);
+  assert.match(page, /review notes/);
+  assert.doesNotMatch(page, /my findings/);
+  assert.equal(verifier.swarm.members.verifier.last_read_seq, 4);
+  assert.match(s.runtime.read(verifier, 2), /review notes[\s\S]*my findings/);
+});
+
 test("unknown names are refused, and names are never reused", async () => {
   const s = await team();
   assert.throws(() => s.runtime.post(s.who("author"), "@ghost hi"), /@ghost\. Live: coordinator, author, verifier/);
@@ -189,6 +234,18 @@ test("a worker manages only its own helpers, which belong to the coordinator in 
   await assert.rejects(s.runtime.kill(s.who("verifier"), "helper"), /only kill workers you added/);
   await s.runtime.kill(s.who("author"), "helper");
   assert.equal(s.agents.get("id-helper").archived, true);
+});
+
+test("a failed archive leaves the worker available for a second kill", async () => {
+  const s = await team();
+  const author = s.agents.get("id-author");
+  author.archiveError = new Error("archive failed");
+  await assert.rejects(s.runtime.kill(s.who("coordinator"), "author"), /archive failed/);
+  assert.equal(Swarm.load("lead", s.root)!.members.author.killed, false);
+  delete author.archiveError;
+  await s.runtime.kill(s.who("coordinator"), "author");
+  assert.equal(author.archived, true);
+  assert.equal(Swarm.load("lead", s.root)!.members.author.killed, true);
 });
 
 test("stop archives the workers, clears the coordinator, and a restart keeps the board", async () => {
@@ -231,6 +288,37 @@ test("state survives a plugin restart, in agy's file layout", async () => {
   const roster = JSON.parse(readFileSync(path.join(dir, "members.json"), "utf8"));
   assert.equal(roster.members.author.conversation_id, "id-author");
   assert.equal(readFileSync(path.join(dir, "board.jsonl"), "utf8").trim().split("\n").length, 2);
+});
+
+test("a torn last line is removed before the next append, preserving complete UTF-8 posts", async () => {
+  const s = await team();
+  s.runtime.post(s.who("author"), "Review 🐝");
+  const board = path.join(s.who("author").swarm.dir, "board.jsonl");
+  const before = readFileSync(board);
+  appendFileSync(board, Buffer.from('{"seq":4,"text":"🐝').subarray(0, -1));
+  const restored = Swarm.load("lead", s.root)!;
+  assert.deepEqual(readFileSync(board), before);
+  restored.append({ agent: "author", text: "finished", mentions: [] });
+  assert.deepEqual(Swarm.load("lead", s.root)!.posts.slice(-2).map((p) => [p.seq, p.text]), [[3, "Review 🐝"], [4, "finished"]]);
+});
+
+test("a complete final post missing only its newline survives the next append", async () => {
+  const s = await team();
+  const board = path.join(s.who("author").swarm.dir, "board.jsonl");
+  truncateSync(board, readFileSync(board).length - 1);
+  const restored = Swarm.load("lead", s.root)!;
+  assert.equal(restored.head, 2);
+  restored.append({ agent: "author", text: "finished", mentions: [] });
+  assert.equal(Swarm.load("lead", s.root)!.head, 3);
+});
+
+test("a corrupt complete board line still fails without modifying the file", async () => {
+  const s = await team();
+  const board = path.join(s.who("author").swarm.dir, "board.jsonl");
+  appendFileSync(board, 'bad line\n{"seq":4');
+  const before = readFileSync(board);
+  assert.throws(() => Swarm.load("lead", s.root), SyntaxError);
+  assert.deepEqual(readFileSync(board), before);
 });
 
 /** Everyone's turn has ended; time passes and the check runs. */
@@ -327,11 +415,124 @@ test("a restart delivers calls that were missed", async () => {
   assert.equal(s.sent.length, 0);
   s.agents.get("id-verifier").status = "idle";
   const again = new SwarmRuntime(s.root);
-  again.attach((s.runtime as any).paseo);
+  again.attach(s.paseo as any);
   await s.settle();
   assert.deepEqual(s.sent.map((m) => m.to), ["id-verifier"]);
   again.dispose();
 });
+
+for (const outcome of [
+  { kind: "canceled", reason: "user" },
+  { kind: "failed", error: { message: "quota" } },
+] as const) {
+  test(`a stall reminder cannot restart a coordinator whose turn was ${outcome.kind}`, async () => {
+    const s = await team();
+    const meta = s.agents.get("lead").metadata;
+    s.runtime.turnStarted("lead", meta);
+    s.runtime.post(s.who("author"), "draft ready");
+    s.runtime.post(s.who("verifier"), "review complete");
+    s.runtime.turnEnded("lead", meta, outcome);
+    await quiet(s);
+    assert.equal(s.sent.length, 0);
+    assert.equal(s.who("coordinator").swarm.head, 4);
+
+    s.runtime.post(s.who("verifier"), "@coordinator please resume");
+    await s.settle();
+    assert.deepEqual(s.sent.map((m) => m.to), ["lead"]);
+    assert.match(s.sent[0].text, /draft ready[\s\S]*review complete[\s\S]*please resume/);
+  });
+
+  test(`a restart does not retry calls pending when a turn was ${outcome.kind}`, async () => {
+    const s = await team();
+    const worker = s.agents.get("id-verifier");
+    worker.status = "running";
+    s.runtime.turnStarted(worker.id, worker.metadata);
+    s.runtime.post(s.who("author"), "@verifier check this");
+    await s.settle();
+    worker.status = "idle";
+    s.runtime.turnEnded(worker.id, worker.metadata, outcome);
+    await s.settle();
+    s.runtime.dispose();
+    s.sent.length = 0;
+    const again = new SwarmRuntime(s.root);
+    again.attach(s.paseo as any);
+    await s.settle();
+    assert.equal(s.sent.length, 0);
+    const lead = again.identify("lead", s.agents.get("lead").metadata)!;
+    again.post(lead, "@verifier continue");
+    await s.settle();
+    assert.deepEqual(s.sent.map((m) => m.to), [worker.id]);
+    assert.match(s.sent[0].text, /check this[\s\S]*continue/);
+    again.dispose();
+  });
+}
+
+test("a restart during send recovers the mention from disk", async () => {
+  const s = await team();
+  const send = s.pauseSend();
+  s.runtime.post(s.who("author"), "@verifier check the diff");
+  await send.started;
+  const again = new SwarmRuntime(s.root);
+  again.attach(s.paseo as any);
+  await s.settle();
+  assert.deepEqual(s.sent.map((m) => m.to), ["id-verifier"]);
+  assert.match(s.sent[0].text, /check the diff/);
+  assert.equal(Swarm.load("lead", s.root)!.members.verifier.last_read_seq, 3);
+  again.dispose();
+  send.resume();
+});
+
+test("a restart during add recovers the brief and protocol without older posts", async () => {
+  const s = await team();
+  s.capabilities.appendSystemPrompt = false;
+  s.runtime.post(s.who("author"), "old news");
+  const send = s.pauseSend();
+  const adding = s.runtime.add(s.who("coordinator"), { name: "editor", brief: "proofread it" });
+  await send.started;
+  const again = new SwarmRuntime(s.root);
+  again.attach(s.paseo as any);
+  await s.settle();
+  assert.deepEqual(s.sent.map((m) => m.to), ["id-editor"]);
+  assert.match(s.sent[0].text, /^<paseo_swarm>\nYou are editor[\s\S]*proofread it/);
+  assert.doesNotMatch(s.sent[0].text, /old news/);
+  again.dispose();
+  send.resume();
+  await adding;
+});
+
+test("mentions during add wait for the brief and do not repeat it", async () => {
+  const s = await team();
+  const send = s.pauseSend();
+  const adding = s.runtime.add(s.who("coordinator"), { name: "editor", brief: "proofread it" });
+  await send.started;
+  s.runtime.post(s.who("author"), "@editor new draft");
+  await s.settle();
+  assert.equal(s.sent.length, 0);
+  send.resume();
+  await adding;
+  await s.settle();
+  assert.equal(s.sent.length, 2);
+  assert.match(s.sent[0].text, /proofread it/);
+  assert.match(s.sent[1].text, /new draft/);
+  assert.doesNotMatch(s.sent[1].text, /proofread it/);
+});
+
+for (const failed of [false, true]) {
+  test(`a ${failed ? "failed" : "successful"} send cannot undo a later read and post`, async (t) => {
+    const s = await team();
+    if (failed) t.mock.method(console, "error", () => {});
+    const send = s.pauseSend(failed ? new Error("send failed") : undefined);
+    s.runtime.post(s.who("author"), "@verifier check");
+    await send.started;
+    s.runtime.post(s.who("author"), "more details");
+    s.runtime.read(s.who("verifier"));
+    s.runtime.post(s.who("verifier"), "checked");
+    send.resume();
+    await s.settle();
+    const member = Swarm.load("lead", s.root)!.members.verifier;
+    assert.deepEqual([member.last_read_seq, member.last_nudged_seq], [5, failed ? 2 : 3]);
+  });
+}
 
 test("a new session opens as the coordinator, without a reopen", async () => {
   const s = setup();

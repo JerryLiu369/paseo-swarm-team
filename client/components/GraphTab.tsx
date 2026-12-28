@@ -923,8 +923,8 @@ function extractTargets(
   }
 
   if (expandBroadcast && message.all) {
-    for (const memberName of taskMemberNames) {
-      if (memberName !== message.agent && !direct.has(memberName)) {
+    for (const memberName of message.allRecipients ?? taskMemberNames) {
+      if (memberName !== message.agent && !direct.has(memberName) && !roleWorkerNames.has(memberName)) {
         viaAll.add(memberName);
       }
     }
@@ -6322,6 +6322,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   subControlsRight: {
+    maxWidth: "100%",
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
@@ -6344,7 +6345,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   switchGroup: {
+    maxWidth: "100%",
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 10,
   },

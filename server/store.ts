@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, truncateSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -24,6 +24,8 @@ export interface Member {
   last_read_seq: number;
   /** Highest post this member was woken for, so one post never wakes it twice. */
   last_nudged_seq: number;
+  /** Calls through this post must not restart a canceled or failed turn. */
+  paused?: { reason: "canceled" | "failed"; seq: number };
   added_by?: string;
   /** The provider takes no system prompt: each wake-up repeats how to use the board. */
   protocol_in_message?: boolean;
@@ -94,7 +96,19 @@ export class Swarm {
     swarm.members = roster.members;
     const board = path.join(dir, "board.jsonl");
     if (existsSync(board)) {
-      swarm.posts = readFileSync(board, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      const data = readFileSync(board);
+      const end = data.lastIndexOf("\n") + 1;
+      swarm.posts = data.toString("utf8", 0, end).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      // A crash can leave an incomplete post, or just omit the final newline.
+      if (end < data.length) {
+        try {
+          swarm.posts.push(JSON.parse(data.toString("utf8", end)));
+        } catch {
+          truncateSync(board, end);
+          return swarm;
+        }
+        appendFileSync(board, "\n");
+      }
     }
     return swarm;
   }

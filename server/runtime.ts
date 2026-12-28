@@ -8,7 +8,7 @@ import { resolveLaunch } from "./launch";
 import { parseMentions } from "./mentions";
 import { coordinatorProtocol, usageReminder, workerProtocol } from "./protocol";
 import { diagnoseStall, MAX_REMINDERS, MONITOR, reminders, STALL_MS } from "./stall";
-import { COORDINATOR, DATA_ROOT, newMember, type Plan, type Post, Swarm, type SwarmPhase } from "./store";
+import { COORDINATOR, DATA_ROOT, type Member, newMember, type Plan, type Post, Swarm, type SwarmPhase } from "./store";
 
 const ID_KEY = "swarm.id";
 const NAME_KEY = "swarm.name";
@@ -28,6 +28,12 @@ export interface Caller {
   name: string;
 }
 
+/** Moves a member's cursors forward. It may have read or posted while a message was on its way. */
+function advance(member: Member, nudged: number, read: number) {
+  member.last_nudged_seq = Math.max(member.last_nudged_seq, nudged);
+  member.last_read_seq = Math.max(member.last_read_seq, read);
+}
+
 export class SwarmRuntime {
   private paseo: PaseoApi | null = null;
   private readonly swarms = new Map<string, Swarm>();
@@ -38,8 +44,6 @@ export class SwarmRuntime {
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly rings = new Map<string, Promise<void>>();
   private readonly quietSince = new Map<string, number>();
-  /** Agents whose last turn the user canceled. */
-  private readonly interrupted = new Set<string>();
   /** Swarms whose coordinator set the phase in its current turn. */
   private readonly phaseSet = new Set<string>();
   private indexed = false;
@@ -261,6 +265,7 @@ export class SwarmRuntime {
     return workers.map(([name]) => name);
   }
 
+  /** Stopping the swarm or abandoning a failed add removes the worker even if cleanup fails. */
   private async archive(swarm: Swarm, name: string) {
     const member = swarm.members[name];
     this.markKilled(swarm, name);
@@ -318,11 +323,12 @@ export class SwarmRuntime {
         model: launch.label,
         workspace_mode: workspaceId === coordinator.workspaceId ? "inherit" : "share",
         added_by: adder,
+        // Only its brief is unread. A crash before the first message leaves it so, and the restart delivers it.
+        last_read_seq: swarm.head,
+        last_nudged_seq: swarm.head,
         ...(capabilities.appendSystemPrompt ? {} : { protocol_in_message: true }),
       });
       const post = this.append(swarm, { agent: adder, kind: "brief", text: `@${name} ${brief}`, mentions: [name] });
-      // It starts at the head of the board; its brief arrives in its first message.
-      Object.assign(swarm.members[name], { last_read_seq: post.seq, last_nudged_seq: post.seq });
       swarm.saveMembers();
 
       const protocol = capabilities.appendSystemPrompt ? "" : `${this.protocolFor(name, handle.id)}\n\n`;
@@ -335,6 +341,8 @@ export class SwarmRuntime {
         await this.archive(swarm, name).catch(() => {});
         throw error;
       }
+      advance(swarm.members[name], post.seq, post.seq);
+      swarm.saveMembers();
       const opened = await this.agent(handle.id);
       return {
         name,
@@ -345,6 +353,8 @@ export class SwarmRuntime {
       };
     } finally {
       this.adding.delete(key);
+      // Calls that came in while its brief was being sent.
+      if (swarm.members[name]) this.ring(swarm, name);
     }
   }
 
@@ -355,7 +365,9 @@ export class SwarmRuntime {
     if (caller !== COORDINATOR && member.added_by !== caller) {
       throw new Error(`You can only kill workers you added. ${name} was added by ${member.added_by}.`);
     }
-    await this.archive(swarm, name);
+    // A failed kill can be retried. The archive hook may already have updated the roster.
+    await this.sdk.agents.ref(member.conversation_id).archive();
+    if (!member.killed) this.markKilled(swarm, name);
   }
 
   setPlan(
@@ -443,6 +455,10 @@ export class SwarmRuntime {
     let last = from;
     for (const post of swarm.posts) {
       if (post.seq <= from) continue;
+      if (since === undefined && post.agent === name) {
+        last = post.seq;
+        continue;
+      }
       const text = render(post);
       if (page.length > 0 && size + text.length > PAGE_LIMIT) break;
       page.push(text);
@@ -502,8 +518,12 @@ export class SwarmRuntime {
 
   private async ringNow(swarm: Swarm, name: string, turnEnded: boolean) {
     const member = swarm.members[name];
-    const calls = () =>
-      swarm.unread(name).filter((post) => post.seq > member.last_nudged_seq && post.mentions.includes(name));
+    const calls = () => {
+      const after = Math.max(member.last_nudged_seq, member.paused?.seq ?? 0);
+      return swarm.unread(name).filter((post) => post.seq > after && post.mentions.includes(name));
+    };
+    // `add` is sending its first message, and rings when that is done.
+    if (this.adding.has(`${swarm.id}/${name}`)) return;
     if (!swarm.running || !member || member.killed || calls().length === 0) return;
     if (!turnEnded && isBusy(await this.agent(member.conversation_id))) {
       // Its turn hook rings again. If that already ran, only the status is late.
@@ -515,10 +535,12 @@ export class SwarmRuntime {
     if (pending.length === 0) return;
 
     const unread = swarm.unread(name);
-    const before = { last_read_seq: member.last_read_seq, last_nudged_seq: member.last_nudged_seq };
     const quoted = unread.map((post) => (post.kind === "brief" && !post.mentions.includes(name) ? outline(post) : render(post)));
     const inline = quoted.join("\n\n").length <= INLINE_LIMIT;
+    // Its first message never arrived, so it has not seen the protocol either.
+    const unbriefed = pending.some((post) => post.kind === "brief");
     const text = [
+      member.protocol_in_message && unbriefed ? this.protocolFor(name, member.conversation_id) : "",
       inline
         ? `New on the board:\n\n${quoted.join("\n\n")}`
         : `New on the board, too long to quote. Read it with paseo_swarm_read_board.\n\n${unread.map(outline).join("\n")}`,
@@ -528,20 +550,14 @@ export class SwarmRuntime {
       .filter(Boolean)
       .join("\n\n");
 
-    member.last_nudged_seq = pending.at(-1)!.seq;
-    if (inline) member.last_read_seq = unread.at(-1)!.seq;
-    swarm.saveMembers();
     const caller = swarm.members[pending.at(-1)!.agent] ? pending.at(-1)!.agent : COORDINATOR;
     // The monitor has no session. A message must still come from someone else than its recipient.
     const from = caller === name ? (swarm.live().find(([other]) => other !== name)?.[0] ?? name) : caller;
     const sender = swarm.members[from].conversation_id;
-    try {
-      await this.sdk.agents.ref(member.conversation_id).send(text, { sourceAgentId: sender, activeTurnBehavior: "queue" });
-    } catch (error) {
-      Object.assign(member, before);
-      swarm.saveMembers();
-      throw error;
-    }
+    await this.sdk.agents.ref(member.conversation_id).send(text, { sourceAgentId: sender, activeTurnBehavior: "queue" });
+    // Only now: a crash in between repeats the message after a restart, rather than losing it.
+    advance(member, pending.at(-1)!.seq, inline ? unread.at(-1)!.seq : 0);
+    swarm.saveMembers();
   }
 
   private later(run: () => void) {
@@ -590,7 +606,9 @@ export class SwarmRuntime {
       this.notify(swarm, "Swarm stalled", "Everyone is idle and reminders did not help. Tell the coordinator what to do next.");
       return;
     }
-    const { to, text } = diagnoseStall(swarm, (name) => this.interrupted.has(swarm.members[name].conversation_id));
+    const { to, text } = diagnoseStall(swarm, (name) => swarm.members[name].paused?.reason === "canceled");
+    // A timer must not restart a paused coordinator. A new mention or a user prompt still can.
+    if (swarm.members[to].paused) return this.touch(swarm);
     this.append(swarm, { agent: MONITOR, kind: "stall", text, mentions: [to] });
     this.ring(swarm, to);
   }
@@ -601,7 +619,6 @@ export class SwarmRuntime {
     const caller = this.identify(agentId, metadata);
     if (!caller) return;
     this.turns.add(agentId);
-    this.interrupted.delete(agentId);
     this.touch(caller.swarm);
     this.setWakeMode(caller, "working");
   }
@@ -611,10 +628,9 @@ export class SwarmRuntime {
     const caller = this.identify(agentId, metadata);
     if (!caller?.swarm.members[caller.name]) return;
     const { swarm, name } = caller;
-    this.setWakeMode(caller, "mentions");
+    this.setWakeMode(caller, "mentions", outcome.kind === "completed" ? undefined : { reason: outcome.kind, seq: swarm.head });
     this.touch(swarm);
     if (name === COORDINATOR) this.phaseSet.delete(swarm.id);
-    if (outcome.kind === "canceled") this.interrupted.add(agentId);
     if (outcome.kind === "failed" && name !== COORDINATOR) {
       this.append(swarm, {
         agent: name,
@@ -628,10 +644,11 @@ export class SwarmRuntime {
     if (outcome.kind === "completed") this.ring(swarm, name, true);
   }
 
-  private setWakeMode({ swarm, name }: Caller, mode: "working" | "mentions") {
+  private setWakeMode({ swarm, name }: Caller, mode: "working" | "mentions", paused?: Member["paused"]) {
     const member = swarm.members[name];
-    if (!member || member.wake_mode === mode) return;
+    if (!member || (member.wake_mode === mode && member.paused === paused)) return;
     member.wake_mode = mode;
+    member.paused = paused;
     swarm.saveMembers();
   }
 

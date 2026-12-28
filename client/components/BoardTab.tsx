@@ -19,7 +19,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import type { SwarmMember, SwarmMessage, SwarmSnapshot } from "../../shared/contracts";
-import { parseBoardTime } from "../format";
+import { parseBoardTime, recipientGroups, recipientNames } from "../format";
 import { useI18n } from "../i18n";
 import {
   Badge,
@@ -55,48 +55,9 @@ interface DecoratedMessage {
 const GROUP_WINDOW_MS = 10 * 60 * 1000;
 const COLLAPSE_CHAR_LIMIT = 600;
 
-function collapseRecipientGroups(
-  names: readonly string[],
-  roster: readonly SwarmMember[],
-): string[] {
-  if (names.length === 0) {
-    return [];
-  }
-  const nameSet = new Set(names);
-  const groups = new Map<string, string[]>();
-  for (const m of roster) {
-    const match = /^(.+)-\d+$/.exec(m.name);
-    if (!match) {
-      continue;
-    }
-    const prefix = match[1];
-    const arr = groups.get(prefix) ?? [];
-    arr.push(m.name);
-    groups.set(prefix, arr);
-  }
-  const collapsed = new Set<string>();
-  const out: string[] = [];
-  for (const n of names) {
-    const match = /^(.+)-\d+$/.exec(n);
-    const prefix = match?.[1];
-    const group = prefix ? groups.get(prefix) : undefined;
-    if (group && group.length >= 2 && group.every((g) => nameSet.has(g))) {
-      if (!collapsed.has(prefix!)) {
-        collapsed.add(prefix!);
-        out.push(prefix!);
-      }
-    } else {
-      out.push(n);
-    }
-  }
-  return out;
-}
-
-function buildRecipients(message: SwarmMessage, roster: readonly SwarmMember[]): string[] {
-  const direct = collapseRecipientGroups(
-    message.mentions.filter((n) => n !== message.agent),
-    roster,
-  ).map((n) => `@${n}`);
+function buildRecipients(message: SwarmMessage, groups: ReadonlyMap<string, readonly string[]>): string[] {
+  const names = message.mentions.filter((name) => name !== message.agent);
+  const direct = recipientNames(names, groups).map((name) => "@" + name);
   const chans = message.channelMentions.map((c) => `@#${c}`);
   const all = message.all ? ["@all"] : [];
   return [...direct, ...chans, ...all];
@@ -354,23 +315,11 @@ export function BoardTab({
     return map;
   }, [snapshot.members]);
 
-  const groupPrefixes = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of snapshot.members) {
-      const match = /^(.+)-\d+$/.exec(m.name);
-      if (match) {
-        const p = match[1].toLowerCase();
-        counts.set(p, (counts.get(p) ?? 0) + 1);
-      }
-    }
-    const set = new Set<string>();
-    for (const [p, c] of counts) {
-      if (c >= 2) {
-        set.add(p);
-      }
-    }
-    return set;
-  }, [snapshot.members]);
+  const groups = useMemo(
+    () => recipientGroups(snapshot.backend, snapshot.members),
+    [snapshot.backend, snapshot.members],
+  );
+  const groupPrefixes = useMemo(() => new Set([...groups.keys()].map((p) => p.toLowerCase())), [groups]);
 
   const channelSet = useMemo(
     () => new Set(snapshot.channels.map((c) => c.toLowerCase())),
@@ -448,7 +397,7 @@ export function BoardTab({
       if (selectedMembers.size > 0) {
         const matchesPoster = selectedMembers.has(m.agent);
         const matchesRecipient =
-          m.all || m.mentions.some((target) => selectedMembers.has(target));
+          (m.all && !m.allRecipients) || (m.allRecipients ?? m.mentions).some((target) => selectedMembers.has(target));
         if (memberMode === "poster" && !matchesPoster) {
           return false;
         }
@@ -479,7 +428,7 @@ export function BoardTab({
     for (let i = 0; i < filteredMessages.length; i += 1) {
       const cur = filteredMessages[i];
       const prev = i > 0 ? filteredMessages[i - 1] : null;
-      const recipients = buildRecipients(cur, snapshot.members);
+      const recipients = buildRecipients(cur, groups);
       const prevRecipients = prev ? result[i - 1].recipients : [];
 
       const showUnreadDividerBefore =
@@ -519,7 +468,7 @@ export function BoardTab({
       });
     }
     return result;
-  }, [filteredMessages, snapshot.members, snapshot.firstUnreadSeq, snapshot.member]);
+  }, [filteredMessages, groups, snapshot.firstUnreadSeq, snapshot.member]);
 
   const triggerHighlight = useCallback((seq: number) => {
     setHighlightedSeq(seq);
