@@ -5,7 +5,7 @@ import path from "node:path";
 import type { PaseoAgent, PaseoAgentConfig, PaseoAgentCreateOptions, PaseoAgentHandle, PaseoApi } from "./sdk";
 import { isBusy, modelLabel } from "./activity";
 import { createAgentIn, fetchAgent } from "./agents";
-import { resolveLaunch, withDefaultModel } from "./launch";
+import { type Access, resolveLaunch, withDefaultModel } from "./launch";
 import { parseMentions } from "./mentions";
 import { coordinatorProtocol, usageReminder, workerProtocol } from "./protocol";
 import { diagnoseStall, MAX_REMINDERS, MONITOR, reminders, STALL_MS } from "./stall";
@@ -298,7 +298,7 @@ export class SwarmRuntime {
 
   async add(
     { swarm, name: adder }: Caller,
-    input: { name: string; brief: string; model?: string; thinking?: string; mode?: string; workspaceId?: string },
+    input: { name: string; brief: string; model?: string; thinking?: string; access?: Access; workspaceId?: string },
   ) {
     const { name, brief } = input;
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) {
@@ -366,6 +366,7 @@ export class SwarmRuntime {
         agentId: handle.id,
         seq: post.seq,
         runsOn: [launch.label, opened.thinkingOptionId ?? undefined].filter(Boolean).join(" · "),
+        access: launch.access,
         mode: opened.currentModeId ?? undefined,
       };
     } finally {

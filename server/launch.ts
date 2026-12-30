@@ -1,6 +1,18 @@
 import type { PaseoAgent, PaseoApi } from "./sdk";
 
+/** `limited` works on its own in the workspace and is checked beyond it. `full` is never asked. */
+export type Access = "limited" | "full";
+
 const AUTO_ACCEPT = "auto_accept";
+/** Options that lift a session's limits, whatever its mode. */
+const FULL_OPTIONS: Record<string, unknown> = { [AUTO_ACCEPT]: true, approval_policy: "never", sandbox_mode: "danger-full-access" };
+/** Modes that skip every check, from providers that do not mark them `isUnattended`. */
+const FULL_MODES = ["bypassPermissions", "fullAccess", "yolo"];
+/**
+ * Modes for `limited`, best first: one that reviews risky calls by itself, then one that accepts edits.
+ * Never a plan mode, which stops to wait for a person. Paseo does not tell plugins how much a mode allows.
+ */
+const LIMITED_MODES = ["auto-review", "auto", "acceptEdits", "accept-edits"];
 
 export interface LaunchInput {
   /** Supplies the default provider, model, and thinking level. */
@@ -9,7 +21,8 @@ export interface LaunchInput {
   caller: PaseoAgent;
   model?: string;
   thinking?: string;
-  mode?: string;
+  /** Leave out to match the caller. */
+  access?: Access;
 }
 
 type ProviderEntry = Awaited<ReturnType<PaseoApi["providers"]["waitForReady"]>>["entries"][number];
@@ -20,6 +33,8 @@ function withModel(entry: ProviderEntry, model?: string | null): string {
   if (!id) throw new Error(`Provider ${entry.provider} lists no models. Pick one as provider/model.`);
   return `${entry.provider}/${id}`;
 }
+
+const isFull = (mode: { id: string; isUnattended?: boolean }) => mode.isUnattended === true || FULL_MODES.includes(mode.id);
 
 /** Completes the config of a session that was set up without a model. */
 export async function withDefaultModel<T extends { provider: string }>(paseo: PaseoApi, config: T, cwd: string): Promise<T> {
@@ -54,43 +69,48 @@ export async function resolveLaunch(paseo: PaseoApi, input: LaunchInput) {
   const runsOn = withModel(target, model);
   const thinking = input.thinking ?? (sameModel ? (coordinator.thinkingOptionId ?? undefined) : undefined);
 
-  const callerModes = entryOf(caller.provider)?.modes ?? [];
-  const unattended =
-    caller.options?.[AUTO_ACCEPT] === true ||
-    callerModes.some((mode) => mode.id === caller.currentModeId && mode.isUnattended);
+  const callerModes = entryOf(caller.provider)?.modes;
+  const callerAccess: Access =
+    isFull(callerModes?.find(({ id }) => id === caller.currentModeId) ?? { id: caller.currentModeId ?? "" }) ||
+    Object.entries(FULL_OPTIONS).some(([key, value]) => caller.options?.[key] === value)
+      ? "full"
+      : "limited";
+  const access = input.access ?? callerAccess;
+  // The SDK creates agents with owner rights, so Paseo's own ceiling for agents does not apply here.
+  if (access === "full" && callerAccess === "limited") {
+    throw new Error("You have limited access, so you cannot give a worker full access. Leave access out.");
+  }
 
   let modeId: string | undefined;
   let options: Record<string, unknown> | undefined;
-  if (provider === caller.provider) {
+  if (provider === caller.provider && access === callerAccess) {
     modeId = caller.currentModeId ?? undefined;
     options = caller.options ?? undefined;
-  } else if (unattended) {
-    modeId = target.modes?.find((mode) => mode.isUnattended)?.id;
-    if (!modeId) {
-      const { controls } = await paseo.providers.listControls({
-        provider: runsOn,
-        cwd: caller.cwd,
-      });
-      if (controls?.some((control) => control.key === AUTO_ACCEPT)) options = { [AUTO_ACCEPT]: true };
+  } else {
+    const modes = target.modes ?? [];
+    const { controls } = await paseo.providers.listControls({ provider: runsOn, cwd: caller.cwd });
+    const canAutoAccept = controls?.some((control) => control.key === AUTO_ACCEPT);
+    if (access === "full") {
+      modeId = modes.find((mode) => mode.isUnattended)?.id;
+      if (!modeId && canAutoAccept) options = { [AUTO_ACCEPT]: true };
+    } else {
+      modeId = LIMITED_MODES.find((id) => modes.some((mode) => mode.id === id && !isFull(mode)));
+      const fallback = modes.find(({ id }) => id === target.defaultModeId);
+      // A provider without modes may have no limits to set. Say so only to an agent that asked for them.
+      if (!modeId && (fallback ? isFull(fallback) : input.access && modes.length === 0 && !canAutoAccept)) {
+        throw new Error(`${provider} has no limited mode, so its workers get full access. Pick another provider, or ask the user.`);
+      }
+      if (provider === caller.provider) {
+        options = Object.fromEntries(Object.entries(caller.options ?? {}).filter(([key]) => !(key in FULL_OPTIONS)));
+      }
+      // Off by name: the user's settings for the provider may turn it on.
+      if (canAutoAccept) options = { ...options, [AUTO_ACCEPT]: false };
     }
-  } else if (target.modes?.some((mode) => mode.id === target.defaultModeId && mode.isUnattended)) {
-    // Some providers default to full access; that would widen what the user granted.
-    modeId = target.modes.find((mode) => !mode.isUnattended && mode.id !== "plan")?.id;
-    if (!modeId) {
-      throw new Error(`You run with permission prompts on, but ${provider} has no non-plan mode that asks. Pick another provider.`);
-    }
-  }
-
-  if (input.mode && input.mode !== modeId) {
-    // The SDK creates agents with owner rights, so Paseo's own ceiling for agents does not apply here.
-    if (!unattended) {
-      throw new Error("You run with permission prompts on, so you cannot choose a worker's mode. Leave mode out.");
-    }
-    modeId = input.mode;
   }
 
   return {
     label: runsOn,
+    access,
     thinking,
     config: {
       provider: runsOn,

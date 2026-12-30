@@ -36,7 +36,8 @@ On phones, `/paseo-swarm` in a new session cannot read the model you picked, bec
 - The task, briefs, and board posts are sent to the providers that run the coordinator and the workers, like any other prompt in those sessions.
 - The board and member list are stored on the Paseo host under `~/.paseo/plugin-data/paseo-swarm-team/`. Nothing is sent anywhere else.
 - To show Antigravity's own swarms, the plugin reads Antigravity CLI's local data under `~/.gemini/`.
-- Workers inherit the calling session's permission mode by default. When switching providers, the plugin uses the modes Paseo reports. If the caller requires prompts and the target defaults to unattended access, the plugin selects an interactive mode for normal work or refuses to start the worker. Unattended workers can run tools without asking you.
+- A worker has limited or full access, and matches the session that adds it unless told otherwise. It never gets more. Limited workers use the provider's automatic or accept-edits mode where there is one, and its default mode otherwise. How often they still ask you depends on the provider. If a provider's only choice is full access, the plugin refuses to start a limited worker on it. Providers that report no permission settings, such as Pi, run as they always do. Full-access workers can run tools without asking you.
+- Posting to and reading the board never asks for approval, in any mode. Everything else follows the session's own permissions, including adding and removing workers.
 - Workers share the coordinator's workspace unless the coordinator names another Paseo workspace.
 
 ## Limits

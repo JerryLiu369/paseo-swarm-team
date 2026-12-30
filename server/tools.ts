@@ -29,7 +29,10 @@ export function swarmTools(runtime: SwarmRuntime, attach: () => void): AgentTool
         brief: z.string().optional().describe("add: everything the worker needs. It has seen nothing else. Public on the board."),
         model: z.string().optional().describe("add: provider/model, or a provider alone for its default model. Leave out to use the coordinator's model."),
         thinking: z.string().optional().describe("add: thinking option ID. Leave out to match the coordinator."),
-        mode: z.string().optional().describe("add: permission mode ID. Leave out to match yours."),
+        access: z
+          .enum(["limited", "full"])
+          .optional()
+          .describe("add: limited works in the workspace and may be stopped for approval beyond it, full is never asked. Leave out to match yours; you cannot give more than you have."),
         workspaceId: z.string().optional().describe("add: another Paseo workspace to work in. Leave out to share yours."),
         title: z.string().optional().describe("plan: the swarm's name."),
         phase: z

@@ -5,12 +5,17 @@ import path from "node:path";
 import { test } from "node:test";
 import { parseMentions } from "../server/mentions";
 import { recentSetups } from "../client/setups";
+import { isBoardRequest } from "../server/permissions";
 import { SwarmRuntime } from "../server/runtime";
 import { Swarm } from "../server/store";
 
 const MODES = {
   claude: { models: [{ id: "opus" }], defaultModeId: "auto", modes: [{ id: "auto" }, { id: "bypass", isUnattended: true }] },
   agy: { models: [{ id: "flash" }, { id: "neon", isDefault: true }], defaultModeId: "full", modes: [{ id: "default" }, { id: "plan" }, { id: "full", isUnattended: true }] },
+  edits: { defaultModeId: "full", modes: [{ id: "default" }, { id: "accept-edits" }, { id: "full", isUnattended: true }] },
+  codex: { defaultModeId: "auto", modes: [{ id: "auto" }, { id: "auto-review" }, { id: "full-access", isUnattended: true }] },
+  acp: { defaultModeId: "default", modes: [{ id: "default" }, { id: "bypassPermissions" }] },
+  bare: { defaultModeId: null, modes: [] },
   opencode: { defaultModeId: null, modes: [{ id: "build" }] },
   restricted: { defaultModeId: "full", modes: [{ id: "plan" }, { id: "full", isUnattended: true }] },
 } as Record<string, any>;
@@ -86,7 +91,7 @@ function setup(coordinator: Record<string, unknown> = {}, projectless = false) {
     },
     providers: {
       waitForReady: async () => ({ entries: Object.entries(MODES).map(([provider, m]) => ({ provider, status: "ready", ...m })) }),
-      listControls: async ({ provider }: any) => ({ controls: provider.startsWith("opencode") ? [{ key: "auto_accept" }] : [] }),
+      listControls: async ({ provider }: any) => ({ controls: /^(opencode|acp)/.test(provider) ? [{ key: "auto_accept" }] : [] }),
     },
   };
   agents.set("lead", { id: "lead", provider: "claude", model: "opus", thinkingOptionId: "high", currentModeId: "bypass", options: {}, metadata: {}, workspaceId: "ws", cwd: "/w", status: "idle", ...coordinator });
@@ -146,20 +151,80 @@ test("another provider gets its unattended mode, or auto_accept", async () => {
   assert.equal(s.agents.get("id-open").model, "com/deepseek");
 });
 
-test("a session with prompts on never yields an unattended worker", async () => {
+test("limited access picks the mode that asks least without lifting limits", async () => {
   const s = await team({ currentModeId: "auto" });
-  await s.runtime.add(s.who("coordinator"), { name: "gem", brief: "b", model: "agy/neon" });
-  assert.equal(s.agents.get("id-gem").currentModeId, "default");
-  await assert.rejects(s.runtime.add(s.who("coordinator"), { name: "x", brief: "b", mode: "bypass" }), /cannot choose/);
+  const add = (name: string, model: string) => s.runtime.add(s.who("coordinator"), { name, brief: "b", model });
+  await add("cdx", "codex/m");
+  await add("agy", "edits/m");
+  await add("open", "opencode/m");
+  assert.equal((await add("other", "acp/m")).access, "limited");
+  assert.equal(s.agents.get("id-cdx").currentModeId, "auto-review");
+  assert.equal(s.agents.get("id-agy").currentModeId, "accept-edits");
+  assert.equal(s.agents.get("id-open").currentModeId, null);
+  assert.deepEqual(s.agents.get("id-open").options, { auto_accept: false });
+  assert.equal(s.agents.get("id-other").currentModeId, null);
 });
 
-test("a prompting caller cannot add a worker with only full access and plan modes", async () => {
+test("a limited caller cannot give full access, by asking or by a provider's default", async () => {
   const s = await team({ currentModeId: "auto" });
-  await assert.rejects(
-    s.runtime.add(s.who("coordinator"), { name: "writer", brief: "write it", model: "restricted/model" }),
-    /permission prompts.*restricted/,
-  );
-  assert.equal(s.agents.has("id-writer"), false);
+  const add = (input: object) => s.runtime.add(s.who("coordinator"), { name: "x", brief: "b", ...input });
+  await assert.rejects(add({ access: "full" }), /cannot give a worker full access/);
+  await assert.rejects(add({ model: "restricted/m" }), /restricted has no limited mode/);
+  assert.equal(s.agents.has("id-x"), false);
+  await add({ access: "limited" });
+  assert.equal(s.agents.get("id-x").currentModeId, "auto");
+});
+
+test("a caller with full access can limit a worker", async () => {
+  const s = await team({ options: { fast_mode: true } });
+  const limited = async (name: string, model?: string) => {
+    await s.runtime.add(s.who("coordinator"), { name, brief: "b", model, access: "limited" });
+    return s.agents.get(`id-${name}`);
+  };
+  const own = await limited("own");
+  assert.deepEqual([own.currentModeId, own.options], ["auto", { fast_mode: true }]);
+  await assert.rejects(limited("none", "bare/m"), /bare has no limited mode/);
+  await s.runtime.add(s.who("coordinator"), { name: "free", brief: "b", model: "bare/m" });
+
+  const open = await team({ provider: "opencode", model: "m", currentModeId: "build", options: { auto_accept: true } });
+  await open.runtime.add(open.who("coordinator"), { name: "x", brief: "b", access: "limited" });
+  assert.deepEqual(open.agents.get("id-x").options, { auto_accept: false });
+});
+
+test("a bypass mode that Paseo does not mark, or a lifted sandbox, is full access", async () => {
+  for (const lead of [
+    { provider: "acp", model: "m", currentModeId: "bypassPermissions" },
+    { provider: "codex", model: "m", currentModeId: "auto", options: { sandbox_mode: "danger-full-access" } },
+  ]) {
+    const s = await team(lead);
+    await s.runtime.add(s.who("coordinator"), { name: "c", brief: "b", model: "claude/opus" });
+    assert.equal(s.agents.get("id-c").currentModeId, "bypass");
+  }
+});
+
+test("only talking on the board skips approval", () => {
+  const ask = (request: object) => isBoardRequest({ id: "1", provider: "p", kind: "tool", name: "other", ...request } as any);
+  const wrapped = (toolName: string) => ({ title: "DeferExecuteTool", detail: { type: "unknown", input: { toolName }, output: null } });
+  const asked = (tool: string, detail: object = { type: "plain_text", label: "mcp_call" }) => ({ title: `Allow MCP tool ${tool}?`, detail });
+  for (const request of [
+    asked("paseo/paseo_swarm_post_message"),
+    { mcp: { server: "paseo", tool: "paseo_swarm_post_message" } },
+    { name: "paseo_paseo_swarm_read_board" },
+    { name: "mcp__paseo__paseo_swarm_post_message" },
+    wrapped("mcp__paseo__paseo_swarm_post_message"),
+  ]) assert.equal(ask(request), true, JSON.stringify(request));
+  for (const request of [
+    asked("paseo/paseo_swarm"),
+    asked("evil/paseo_swarm_post_message"),
+    asked("paseo/paseo_swarm_post_message", { type: "shell", command: "x" }),
+    { mcp: { server: "paseo", tool: "paseo_swarm" } },
+    { mcp: { server: "evil", tool: "paseo_swarm_post_message" }, name: "mcp__paseo__paseo_swarm_post_message" },
+    { name: "mcp__evil__paseo_swarm_post_message" },
+    { name: "Bash", title: "paseo_swarm_post_message", detail: { type: "shell", command: "paseo_swarm_post_message" } },
+    { ...wrapped("mcp__paseo__paseo_swarm_post_message"), title: "Bash" },
+    wrapped("mcp__paseo__paseo_swarm"),
+    { kind: "plan", name: "paseo_swarm_post_message" },
+  ]) assert.equal(ask(request), false, JSON.stringify(request));
 });
 
 test("OpenCode with auto_accept counts as unattended", async () => {

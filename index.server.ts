@@ -1,6 +1,7 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { fetchAgent } from "./server/agents";
 import { boardResolver, type ResolveBoard } from "./server/board";
+import { isBoardRequest } from "./server/permissions";
 import { SwarmRuntime } from "./server/runtime";
 import {
   isSwarmFile,
@@ -147,6 +148,10 @@ export default function contribute(server: PluginServerContext) {
         ? { appendSystemPrompt: [...(request.appendSystemPrompt ?? []), runtime.protocolFor(caller.name, request.agentId)] }
         : {}),
     };
+  });
+  // Members talk too often to ask the user each time. Everything else they do is asked as usual.
+  server.addHook("agent.permission.before", async ({ agent, request }) => {
+    if (runtime.identify(agent.id, agent.metadata) && isBoardRequest(request)) return { type: "allow" };
   });
   server.addHook("agent.turn.before", async ({ agent }) => {
     attach();
