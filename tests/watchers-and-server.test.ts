@@ -39,12 +39,22 @@ describe("watchers & index.server integration", () => {
   const workerId = "88888888-8888-4888-8888-888888888888";
   const noSwarmId = "77777777-7777-4777-8777-777777777777";
 
+  const caller = {
+    account: { id: "owner", service: false, label: "Owner", permissions: ["daemon.manage" as const], metadata: {} },
+    origin: {},
+  };
+
   const makeMockPaseo = (agents: Record<string, Partial<PaseoAgent>>): PaseoApi =>
     ({
       agents: {
         ref: (id: string) => ({
           current: () => (agents[id] ?? null) as PaseoAgent | null,
           refresh: async () => (agents[id] ? { agent: agents[id] as PaseoAgent } : null),
+          timeline: {
+            refetch: async () => {
+              throw new Error(`Agent not found: ${id}`);
+            },
+          },
         }),
       },
     }) as unknown as PaseoApi;
@@ -80,6 +90,7 @@ describe("watchers & index.server integration", () => {
     const events: SwarmSnapshot[] = [];
     const controller = new AbortController();
     const ctx: PluginSubscriptionContext<SwarmSnapshot> = {
+      ...caller,
       paseo,
       signal: controller.signal,
       push: async (ev) => {
@@ -114,6 +125,7 @@ describe("watchers & index.server integration", () => {
     const events: SwarmSnapshot[] = [];
     const controller = new AbortController();
     const ctx: PluginSubscriptionContext<SwarmSnapshot> = {
+      ...caller,
       paseo,
       signal: controller.signal,
       push: async (ev) => {
@@ -190,6 +202,7 @@ describe("watchers & index.server integration", () => {
     const events: SwarmMemberTranscriptEvent[] = [];
     const controller = new AbortController();
     watchMemberTranscript(paseo, "agy-live", "worker", { tail: 50, pollIntervalMs: 500 }, {
+      ...caller,
       paseo,
       signal: controller.signal,
       push: async (ev) => {
@@ -221,37 +234,6 @@ describe("watchers & index.server integration", () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     let registeredSettingsId = "";
 
-    const mockServer = {
-      registerSettings: (def: { id: string }) => {
-        registeredSettingsId = def.id;
-        return {
-          read: async () => ({ status: "ready", values: { pollIntervalMs: "2000" } }),
-          subscribe: () => () => {},
-        };
-      },
-      handle: (contract: { name: string }, handler: (...args: unknown[]) => unknown) => {
-        handlers.set(contract.name, handler);
-        return () => {
-          handlers.delete(contract.name);
-        };
-      },
-      addHook: () => () => {},
-    } as unknown as PluginServerContext;
-
-    const cleanup = contributeServer(mockServer);
-    assert.equal(registeredSettingsId, "preferences");
-    assert.deepEqual([...handlers.keys()].sort(), [
-      "swarm.frame-image",
-      "swarm.member-transcript",
-      "swarm.messages-page",
-      "swarm.raw",
-      "swarm.start",
-      "swarm.start-new",
-      "swarm.status-batch",
-      "swarm.stop",
-      "swarm.watch",
-    ]);
-
     const paseo = makeMockPaseo({
       "agy-live": {
         id: "agy-live",
@@ -265,6 +247,39 @@ describe("watchers & index.server integration", () => {
       },
       "claude-1": { id: "claude-1", provider: "claude" },
     });
+    const mockServer = {
+      paseo,
+      registerSettings: (def: { id: string }) => {
+        registeredSettingsId = def.id;
+        return {
+          read: async () => ({ status: "ready", values: { pollIntervalMs: "2000" } }),
+          subscribe: () => () => {},
+        };
+      },
+      handle: (contract: { name: string; permissions?: unknown }, handler: (...args: unknown[]) => unknown) => {
+        const control = ["swarm.start", "swarm.start-new", "swarm.stop"].includes(contract.name);
+        assert.deepEqual(contract.permissions, [control ? "workspace.write" : "workspace.read"]);
+        handlers.set(contract.name, handler);
+        return () => {
+          handlers.delete(contract.name);
+        };
+      },
+      addHook: () => () => {},
+    } as unknown as PluginServerContext;
+
+    const cleanup = await contributeServer(mockServer);
+    assert.equal(registeredSettingsId, "preferences");
+    assert.deepEqual([...handlers.keys()].sort(), [
+      "swarm.frame-image",
+      "swarm.member-transcript",
+      "swarm.messages-page",
+      "swarm.raw",
+      "swarm.start",
+      "swarm.start-new",
+      "swarm.status-batch",
+      "swarm.stop",
+      "swarm.watch",
+    ]);
 
     const batchHandler = handlers.get("swarm.status-batch")!;
     const batch = SwarmStatusBatchOutputSchema.parse(
@@ -290,6 +305,35 @@ describe("watchers & index.server integration", () => {
     );
     assert.equal(denied.dataUrl, null);
     assert.ok(denied.error);
+
+    writeFileSync(join(appData, "brain", coordId, "shot.png"), "png");
+    mkdirSync(join(appData, "brain", noSwarmId), { recursive: true });
+    writeFileSync(join(appData, "brain", noSwarmId, "shot.png"), "png");
+    const image = async (id: string) =>
+      SwarmFrameImageOutputSchema.parse(await imgHandler({ agentId: "agy-live", path: join(appData, "brain", id, "shot.png") }, { paseo }));
+    assert.ok((await image(coordId)).dataUrl);
+    assert.match((await image(noSwarmId)).error ?? "", /not part of this swarm/);
+
+    // Paseo hides sessions outside the caller's scope.
+    const outsider = {
+      paseo: {
+        ...makeMockPaseo({}),
+        terminals: { list: async () => Promise.reject(new Error("That workspace no longer exists for you")) },
+      },
+    };
+    const hidden = SwarmStatusBatchOutputSchema.parse(await batchHandler({ agentIds: ["agy-live"] }, outsider));
+    assert.equal(hidden.byAgentId["agy-live"].hasSwarm, false);
+    for (const [name, input] of [
+      ["swarm.raw", { agentId: "agy-live" }],
+      ["swarm.messages-page", { agentId: "agy-live", before: 2 }],
+      ["swarm.watch", { agentId: "agy-live" }],
+      ["swarm.member-transcript", { agentId: "agy-live", memberName: "worker" }],
+      ["swarm.stop", { swarmId: "agy-live" }],
+      ["swarm.start", { agentId: "agy-live", task: "x" }],
+      ["swarm.start-new", { workspaceId: "ws", cwd: "/w", config: { provider: "claude" }, metadata: {}, task: "x" }],
+    ] as const) {
+      await assert.rejects(async () => handlers.get(name)!(input, outsider), /no longer exists/, name);
+    }
 
     if (typeof cleanup === "function") cleanup();
   });

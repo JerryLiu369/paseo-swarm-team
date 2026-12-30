@@ -20,6 +20,7 @@ const START_SCREEN_ID = "start";
 
 interface Draft {
   workspaceId: string;
+  cwd: string;
   tabId: string;
   task: string;
 }
@@ -52,10 +53,11 @@ function DraftSetup() {
 }
 
 /** Starts the swarm in a session created for it, and puts that session in the draft's place. */
-async function startInNewSession(client: PluginClientContext, { workspaceId, tabId, task }: Draft, setup: Setup) {
+async function startInNewSession(client: PluginClientContext, { workspaceId, cwd, tabId, task }: Draft, setup: Setup) {
   const { provider, model, mode, thinking, options, metadata } = setup;
   const { agentId } = await client.rpc(startNewSwarmRpc, {
     workspaceId,
+    cwd,
     config: {
       provider: model ? `${provider}/${model}` : provider!,
       ...(mode ? { modeId: mode } : {}),
@@ -79,7 +81,7 @@ async function onSubmit(client: PluginClientContext, { args: task, workspace, wo
   const agentId = tab?.panelId === "paseo/agent" ? String(tab.params.agentId) : null;
   if (!tab || (!agentId && tab.panelId !== "paseo/draft")) throw new Error(t("start.wrongPlace", { command: COMMAND }));
 
-  const draft = { workspaceId: workspace.id, tabId: tab.id, task };
+  const draft = { workspaceId: workspace.id, cwd: workspace.directory, tabId: tab.id, task };
   const composer = agentId ? client.composers({ agentId })[0] : [...drafts.values()].at(-1);
   if (!agentId && !composer?.agent.provider) {
     waiting = draft;

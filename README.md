@@ -14,7 +14,7 @@ Search for **Paseo Swarm Team** in the Paseo plugin gallery, or install from thi
 paseo plugin add git:JerryLiu369/paseo-swarm-team
 ```
 
-Requires Paseo 0.22.3 or later.
+Requires Paseo 0.23.0 or later.
 
 The plugin ID is `paseo-swarm-team` since 0.2.0; 0.1.0 used `paseo-swarm`, which another plugin ([maci0/paseo-swarm](https://github.com/maci0/paseo-swarm)) already uses. If you ran 0.1.0, remove it before installing, and move `~/.paseo/plugin-data/paseo-swarm/` to `~/.paseo/plugin-data/paseo-swarm-team/` to keep its boards.
 

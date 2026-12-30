@@ -69,13 +69,14 @@ test("a swarm of two providers shows live activity, state, and the model in use"
     agents: {
       ref: (id: string) => ({
         current: () => null,
-        refresh: async () => (sessions[id] ? { agent: sessions[id].agent } : null),
+        refresh: async () => null,
         timeline: {
           refetch: async ({ limit }: { limit: number }) => {
-            if (limit > 0) reads++;
+            assert.ok(limit > 0, "Paseo cuts an unlimited page to 200 entries");
+            reads++;
+            if (!sessions[id]) throw new Error(`Agent not found: ${id}`);
             const all = (sessions[id]?.entries ?? []).map((entry: object, seqStart: number) => ({ ...entry, seqStart }));
-            const entries = limit > 0 ? all.slice(-limit) : all;
-            return { entries, epoch: "e", hasOlder: entries.length < all.length };
+            return { agent: sessions[id].agent, entries: all.slice(-limit), totalCount: all.length };
           },
         },
       }),
@@ -102,7 +103,7 @@ test("a swarm of two providers shows live activity, state, and the model in use"
   (reader as any).reads.clear();
   await reader.refresh(paseo, runtime.find(LEAD)!, true);
   const later = buildSwarmSnapshot(root, LEAD).members.find((m) => m.name === "author")!;
-  assert.deepEqual([later.activity, later.steps], ["Run make again", 23], "counts on from what it knows");
+  assert.deepEqual([later.activity, later.steps], ["Run make again", 23], "counts every entry, not just the page");
 
   const mine = runtime.find(LEAD)!;
   mine.info.status = "stopped";

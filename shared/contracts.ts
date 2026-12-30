@@ -254,6 +254,7 @@ export type SwarmFrameImageOutput = z.infer<typeof SwarmFrameImageOutputSchema>;
 
 export const swarmWatchSub = defineSubscription({
   name: "swarm.watch",
+  permissions: ["workspace.read"],
   input: z.object({
     agentId: z.string().min(1),
     tail: z.number().int().positive().max(2000).optional(),
@@ -264,6 +265,7 @@ export const swarmWatchSub = defineSubscription({
 
 export const swarmStatusBatchRpc = defineRpc({
   name: "swarm.status-batch",
+  permissions: ["workspace.read"],
   input: z.object({
     agentIds: z.array(z.string().min(1)),
   }),
@@ -272,6 +274,7 @@ export const swarmStatusBatchRpc = defineRpc({
 
 export const swarmMessagesPageRpc = defineRpc({
   name: "swarm.messages-page",
+  permissions: ["workspace.read"],
   input: z.object({
     agentId: z.string().min(1),
     before: z.number().int().nonnegative(),
@@ -283,6 +286,7 @@ export const swarmMessagesPageRpc = defineRpc({
 
 export const swarmRawRpc = defineRpc({
   name: "swarm.raw",
+  permissions: ["workspace.read"],
   input: z.object({
     agentId: z.string().min(1),
   }),
@@ -291,6 +295,7 @@ export const swarmRawRpc = defineRpc({
 
 export const swarmMemberTranscriptSub = defineSubscription({
   name: "swarm.member-transcript",
+  permissions: ["workspace.read"],
   input: z.object({
     agentId: z.string().min(1),
     memberName: z.string().min(1),
@@ -301,6 +306,7 @@ export const swarmMemberTranscriptSub = defineSubscription({
 
 export const swarmFrameImageRpc = defineRpc({
   name: "swarm.frame-image",
+  permissions: ["workspace.read"],
   input: z.object({
     agentId: z.string().min(1),
     path: z.string().min(1),

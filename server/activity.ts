@@ -1,6 +1,6 @@
 import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import path from "node:path";
-import type { PaseoAgent, PaseoApi, PaseoAgentTimelineHandle } from "./sdk";
+import type { PaseoAgent, PaseoApi } from "./sdk";
 import type { Swarm } from "./store";
 import { oneLine, replyQuestion, setLiveSummary, thinkingHeading, type TranscriptSummary } from "./swarm-engine";
 
@@ -103,7 +103,6 @@ export function summarize(
 export class ActivityReader {
   private readonly reads = new Map<string, { at: number; done: Promise<void> }>();
   private readonly settled = new Set<string>();
-  private readonly counts = new Map<string, { epoch: string; seq: number; steps: number }>();
 
   /** `history` also reads workers that are gone, once, so their step counts stay visible. */
   refresh(paseo: PaseoApi, swarm: Swarm, history: boolean): Promise<void> {
@@ -124,11 +123,12 @@ export class ActivityReader {
       members.map(async (member) => {
         const id = member.conversation_id;
         try {
-          const handle = paseo.agents.ref(id);
-          const [found, { entries, steps }] = await Promise.all([handle.refresh(), this.readTail(id, handle.timeline)]);
-          if (!found) throw new Error("gone");
-          setLiveSummary(id, summarize(found.agent, entries, steps));
-          const label = modelLabel(found.agent);
+          // The page carries the agent too, also for sessions that a plain lookup misses (see agents.ts).
+          const page = await paseo.agents.ref(id).timeline.refetch({ direction: "tail", limit: TAIL });
+          const { agent, entries, totalCount } = page;
+          if (!agent) throw new Error("gone");
+          setLiveSummary(id, summarize(agent, entries, totalCount ?? entries.length));
+          const label = modelLabel(agent);
           if (!member.killed && member.model !== label) {
             Object.assign(member, { model: label, applied_model: label });
             changed = true;
@@ -141,20 +141,5 @@ export class ActivityReader {
       }),
     );
     if (changed) swarm.saveMembers();
-  }
-
-  /** The newest entries, and how many there are in all. Reads the whole timeline only when it must. */
-  private async readTail(id: string, timeline: PaseoAgentTimelineHandle) {
-    const { entries, epoch, hasOlder } = await timeline.refetch({ direction: "tail", limit: TAIL });
-    const known = this.counts.get(id);
-    let steps = entries.length;
-    if (hasOlder) {
-      steps =
-        known?.epoch === epoch && entries[0].seqStart <= known.seq
-          ? known.steps + entries.filter((entry) => entry.seqStart > known.seq).length
-          : (await timeline.refetch({ direction: "tail", limit: 0 })).entries.length;
-    }
-    this.counts.set(id, { epoch, seq: entries.at(-1)?.seqStart ?? 0, steps });
-    return { entries, steps };
   }
 }

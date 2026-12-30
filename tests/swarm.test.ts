@@ -15,7 +15,8 @@ const MODES = {
   restricted: { defaultModeId: "full", modes: [{ id: "plan" }, { id: "full", isUnattended: true }] },
 } as Record<string, any>;
 
-function setup(coordinator: Record<string, unknown> = {}) {
+/** `projectless` mimics Paseo 0.23, which hides "No project" workspaces and their agents from plugins. */
+function setup(coordinator: Record<string, unknown> = {}, projectless = false) {
   const root = mkdtempSync(path.join(tmpdir(), "swarm-"));
   const notices: any[] = [];
   const runtime = new SwarmRuntime(root, { send: async (input) => (notices.push(input), { status: "sent", notificationId: "n" }) });
@@ -40,7 +41,13 @@ function setup(coordinator: Record<string, unknown> = {}) {
   };
   const ref = (id: string) => ({
     id,
-    refresh: async () => (agents.has(id) ? { agent: { ...agents.get(id) } } : null),
+    refresh: async () => (agents.has(id) && !projectless ? { agent: { ...agents.get(id) } } : null),
+    timeline: {
+      refetch: async () => {
+        if (!agents.has(id)) throw new Error(`Agent not found: ${id}`);
+        return { agent: { ...agents.get(id) }, entries: [] };
+      },
+    },
     setMetadata: async (patch: any) => {
       const metadata = { ...agents.get(id).metadata, ...patch };
       for (const key of Object.keys(metadata)) if (metadata[key] === null) delete metadata[key];
@@ -62,9 +69,12 @@ function setup(coordinator: Record<string, unknown> = {}) {
   const paseo = {
     agents: { ref },
     workspaces: {
-      ref: (workspaceId: string) => ({
+      ref: (workspace: string | { id: string; workspaceDirectory: string }) => ({
+        refresh: async () => (projectless ? null : { workspaceDirectory: "/w" }),
         agents: {
           create: async ({ agentId, config, metadata, parent, title }: any) => {
+            const workspaceId = typeof workspace === "string" ? workspace : workspace.id;
+            if (projectless && !(workspace as any).workspaceDirectory) throw new Error(`Workspace ${workspaceId} has no available directory`);
             const id = agentId ?? `id-${title}`;
             const [provider, ...model] = config.provider.split("/");
             agents.set(id, { id, provider, model: model.join("/"), currentModeId: config.modeId ?? null, thinkingOptionId: config.thinkingOptionId, options: config.options ?? {}, metadata, parent, workspaceId, cwd: "/w", status: "idle" });
@@ -91,8 +101,8 @@ function setup(coordinator: Record<string, unknown> = {}) {
   return { root, runtime, agents, sent, notices, capabilities, who, settle, pauseSend, paseo };
 }
 
-async function team(coordinator?: Record<string, unknown>) {
-  const s = setup(coordinator);
+async function team(coordinator?: Record<string, unknown>, projectless?: boolean) {
+  const s = setup(coordinator, projectless);
   await s.runtime.start("lead", "build it");
   await s.runtime.add(s.who("coordinator"), { name: "author", brief: "write it" });
   await s.runtime.add(s.who("coordinator"), { name: "verifier", brief: "check it, talk to @author" });
@@ -537,7 +547,7 @@ for (const failed of [false, true]) {
 test("a new session opens as the coordinator, without a reopen", async () => {
   const s = setup();
   const config = { provider: "claude/opus", modeId: "bypass", thinkingOptionId: "high" };
-  const id = await s.runtime.startNew({ workspaceId: "ws", config, metadata: { "linear.issue": "A-1" }, task: "build it" });
+  const id = await s.runtime.startNew({ workspaceId: "ws", cwd: "/w", config, metadata: { "linear.issue": "A-1" }, task: "build it" });
   const agent = s.agents.get(id);
   assert.deepEqual([agent.model, agent.currentModeId, agent.workspaceId], ["opus", "bypass", "ws"]);
   assert.deepEqual(agent.metadata, { "linear.issue": "A-1", "swarm.id": id, "swarm.name": "coordinator" });
@@ -550,9 +560,51 @@ test("a new session opens as the coordinator, without a reopen", async () => {
 test("a new session that cannot use the tools leaves nothing behind", async () => {
   const s = setup();
   s.capabilities.tools = false;
-  await assert.rejects(s.runtime.startNew({ workspaceId: "ws", config: { provider: "claude" }, metadata: {}, task: "x" }), /cannot use Paseo tools/);
+  await assert.rejects(s.runtime.startNew({ workspaceId: "ws", cwd: "/w", config: { provider: "claude" }, metadata: {}, task: "x" }), /cannot use Paseo tools/);
   assert.deepEqual(readdirSync(path.join(s.root, "brain")), []);
   assert.equal([...s.agents.values()].at(-1).archived, true);
+});
+
+test("a swarm runs in a workspace without a project", async () => {
+  const s = await team({}, true);
+  assert.equal(s.agents.get("id-author").workspaceId, "ws");
+  s.runtime.post(s.who("author"), "@verifier look");
+  await s.settle();
+  assert.deepEqual(s.sent.map((m) => m.to), ["id-verifier"]);
+  const { members } = await s.runtime.status(s.who("coordinator"));
+  assert.deepEqual(members.map((m) => m.state), ["waiting", "waiting", "waiting"]);
+  assert.deepEqual(await s.runtime.stop("lead"), ["author", "verifier"]);
+
+  const id = await s.runtime.startNew({ workspaceId: "ws", cwd: "/w", config: { provider: "claude" }, metadata: {}, task: "x" });
+  assert.equal(s.agents.get(id).workspaceId, "ws");
+  await assert.rejects(s.runtime.start("gone", "x"), /Agent gone no longer exists/);
+});
+
+test("a restart does not bring back members archived while the plugin was off", async () => {
+  const s = await team();
+  s.agents.get("id-verifier").status = "running";
+  s.runtime.post(s.who("author"), "@verifier look");
+  await s.settle();
+  s.runtime.dispose();
+  Object.assign(s.agents.get("id-verifier"), { status: "closed", archivedAt: "2026-01-01" });
+  const again = new SwarmRuntime(s.root);
+  again.attach(s.paseo as any);
+  await s.settle();
+  assert.equal(s.sent.length, 0);
+  assert.deepEqual(again.swarm("lead")!.live().map(([name]) => name), ["coordinator", "author"]);
+  again.dispose();
+
+  s.agents.get("lead").archivedAt = "2026-01-01";
+  const last = new SwarmRuntime(s.root);
+  last.attach(s.paseo as any);
+  await s.settle();
+  assert.equal(last.swarm("lead")!.running, false);
+  assert.equal(s.agents.get("id-author").archived, true);
+  last.dispose();
+});
+
+test("a swarm ID is never a path", () => {
+  assert.equal(setup().runtime.swarm("../elsewhere"), null);
 });
 
 test("setups to choose from: the picked one, then recent ones without repeats", () => {

@@ -2,6 +2,7 @@ import type { AgentPersistenceHandle } from "@getpaseo/protocol/agent-types";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath, sep } from "node:path";
+import { fetchAgent } from "./agents";
 import type { PaseoAgent, PaseoApi } from "./sdk";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -227,10 +228,7 @@ export async function resolveAgentInfo(
 
   let agent: PaseoAgent | null = current;
   try {
-    const refreshed = await handle.refresh();
-    if (refreshed?.agent) {
-      agent = refreshed.agent;
-    }
+    agent = (await fetchAgent(paseo, agentId)) ?? agent;
   } catch {
     // Fall back to whatever current snapshot we had.
   }

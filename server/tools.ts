@@ -8,9 +8,9 @@ const need = <T>(value: T | undefined, field: string, action: string): T => {
   return value;
 };
 
-export function swarmTools(runtime: SwarmRuntime): AgentToolDefinition[] {
-  const caller = ({ agent, paseo }: AgentToolContext): Caller => {
-    runtime.attach(paseo);
+export function swarmTools(runtime: SwarmRuntime, attach: () => void): AgentToolDefinition[] {
+  const caller = ({ agent }: AgentToolContext): Caller => {
+    attach();
     const found = runtime.identify(agent.id, agent.metadata);
     if (!found) throw new Error("You are not in a running swarm. It was stopped, or you were removed from it.");
     return found;

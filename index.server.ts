@@ -1,7 +1,9 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { boardResolver } from "./server/board";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import { fetchAgent } from "./server/agents";
+import { boardResolver, type ResolveBoard } from "./server/board";
 import { SwarmRuntime } from "./server/runtime";
 import {
+  isSwarmFile,
   readBrainImage,
   readMessagesPage,
   readRawSwarmFiles,
@@ -34,45 +36,76 @@ const NO_SWARM: SwarmStatusSummary = {
   member: null,
 };
 
+/**
+ * Boards are read from disk, past Paseo's own access checks, so the caller must be able to open the
+ * session. Permissions do not tell: an account that manages the host can still be limited to some
+ * workspaces. Whoever can open one member's session sees the whole board, as that member does.
+ */
+async function authorize({ paseo }: PluginHandlerContext, agentId: string) {
+  if (!(await fetchAgent(paseo, agentId))) throw new Error(`Agent ${agentId} no longer exists.`);
+}
+
+/** The same for a workspace. Listing its terminals is refused outside the caller's scope, project or not. */
+async function authorizeWorkspace({ paseo }: PluginHandlerContext, workspaceId: string) {
+  await paseo.terminals.list({ workspaceId });
+}
+
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(SWARM_SETTINGS);
   const runtime = new SwarmRuntime(undefined, server.notifications);
-  const tools = swarmTools(runtime);
+  // The `paseo` an RPC receives acts for its caller and closes when the call ends, or after 30 seconds.
+  // Opening sessions can take longer, so it only checks access; the plugin's own connection does the work.
+  const attach = () => runtime.attach(server.paseo);
+  const tools = swarmTools(runtime, attach);
   const board = boardResolver(runtime);
-  const resolve: typeof board = (paseo, ...rest) => {
-    runtime.attach(paseo);
-    return board(paseo, ...rest);
-  };
+  const resolverFor =
+    (caller: PluginHandlerContext): ResolveBoard =>
+    async (_paseo, agentId, activity) => {
+      attach();
+      const target = await board(server.paseo, agentId, activity);
+      // The app asks about every session in the sidebar every few seconds. Few have a board to protect.
+      if (target.swarm) await authorize(caller, agentId);
+      return target;
+    };
 
   // Control
 
-  server.handle(startSwarmRpc, async ({ agentId, task }, { paseo }) => {
-    runtime.attach(paseo);
+  server.handle(startSwarmRpc, async ({ agentId, task }, caller) => {
+    attach();
+    await authorize(caller, agentId);
     await runtime.start(agentId, task);
     return { started: true };
   });
-  server.handle(startNewSwarmRpc, async (input, { paseo }) => {
-    runtime.attach(paseo);
+  server.handle(startNewSwarmRpc, async (input, caller) => {
+    attach();
+    await authorizeWorkspace(caller, input.workspaceId);
     return { agentId: await runtime.startNew(input) };
   });
-  server.handle(stopSwarmRpc, async ({ swarmId }, { paseo }) => {
-    runtime.attach(paseo);
+  server.handle(stopSwarmRpc, async ({ swarmId }, caller) => {
+    attach();
+    await authorize(caller, swarmId);
     return { archived: await runtime.stop(swarmId) };
   });
 
   // Board
 
-  server.handle(swarmWatchSub, ({ agentId, tail, pollIntervalMs }, context) =>
-    watchSwarm(context.paseo, agentId, { tail, pollIntervalMs, resolve }, context, settings),
-  );
-  server.handle(swarmMemberTranscriptSub, ({ agentId, memberName, tail }, context) =>
-    watchMemberTranscript(context.paseo, agentId, memberName, { tail, resolve }, context),
-  );
-  server.handle(swarmStatusBatchRpc, async ({ agentIds }, { paseo }) => {
+  // Both watchers stop when `context.signal` aborts. The empty cleanup keeps the subscription open until then.
+  server.handle(swarmWatchSub, async ({ agentId, tail, pollIntervalMs }, context) => {
+    await authorize(context, agentId);
+    watchSwarm(context.paseo, agentId, { tail, pollIntervalMs, resolve: resolverFor(context) }, context, settings);
+    return () => {};
+  });
+  server.handle(swarmMemberTranscriptSub, async ({ agentId, memberName, tail }, context) => {
+    await authorize(context, agentId);
+    watchMemberTranscript(context.paseo, agentId, memberName, { tail, resolve: resolverFor(context) }, context);
+    return () => {};
+  });
+  server.handle(swarmStatusBatchRpc, async ({ agentIds }, caller) => {
+    const resolve = resolverFor(caller);
     const summaries = await Promise.all(
       [...new Set(agentIds)].map(async (agentId) => {
         try {
-          const { title, swarm } = await resolve(paseo, agentId, "live");
+          const { title, swarm } = await resolve(caller.paseo, agentId, "live");
           const summary = swarm ? readSwarmStatusSummary(swarm.appData, swarm.swarmId, swarm.member, title) : NO_SWARM;
           return [agentId, summary] as const;
         } catch {
@@ -82,25 +115,28 @@ export default function contribute(server: PluginServerContext) {
     );
     return { byAgentId: Object.fromEntries(summaries) };
   });
-  server.handle(swarmMessagesPageRpc, async ({ agentId, before, limit, fromSeq }, { paseo }) => {
-    const { swarm } = await resolve(paseo, agentId);
+  server.handle(swarmMessagesPageRpc, async ({ agentId, before, limit, fromSeq }, caller) => {
+    const { swarm } = await resolverFor(caller)(caller.paseo, agentId);
     if (!swarm) return { messages: [], offset: 0, before: 0, totalMessages: 0 };
     return readMessagesPage(swarm.appData, swarm.swarmId, { before, limit, fromSeq });
   });
-  server.handle(swarmRawRpc, async ({ agentId }, { paseo }) => {
-    const { swarm } = await resolve(paseo, agentId);
+  server.handle(swarmRawRpc, async ({ agentId }, caller) => {
+    const { swarm } = await resolverFor(caller)(caller.paseo, agentId);
     return swarm ? readRawSwarmFiles(swarm.appData, swarm.swarmId) : { members: "", board: "", plan: "", view: "" };
   });
-  server.handle(swarmFrameImageRpc, async ({ agentId, path }, { paseo }) => {
-    const { swarm } = await resolve(paseo, agentId);
+  server.handle(swarmFrameImageRpc, async ({ agentId, path }, caller) => {
+    const { swarm } = await resolverFor(caller)(caller.paseo, agentId);
     if (!swarm) return { dataUrl: null, mimeType: null, error: "This session has no swarm" };
+    if (!isSwarmFile(swarm.appData, swarm.swarmId, path)) {
+      return { dataUrl: null, mimeType: null, error: "Image is not part of this swarm" };
+    }
     return readBrainImage(swarm.appData, path);
   });
 
   // Members' sessions
 
-  server.addHook("agent.open.before", async ({ request }, { paseo }) => {
-    runtime.attach(paseo);
+  server.addHook("agent.open.before", async ({ request }) => {
+    attach();
     const caller = runtime.identify(request.agentId, request.metadata);
     if (!caller || request.purpose !== "interactive") return;
     runtime.noteOpen(request.agentId, request.capabilities);
@@ -112,16 +148,16 @@ export default function contribute(server: PluginServerContext) {
         : {}),
     };
   });
-  server.addHook("agent.turn.before", async ({ agent }, { paseo }) => {
-    runtime.attach(paseo);
+  server.addHook("agent.turn.before", async ({ agent }) => {
+    attach();
     runtime.turnStarted(agent.id, agent.metadata);
   });
-  server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
-    runtime.attach(paseo);
+  server.addHook("agent.turn.after", async ({ agent, outcome }) => {
+    attach();
     runtime.turnEnded(agent.id, agent.metadata, outcome);
   });
-  server.addHook("agent.archive.after", async ({ agent }, { paseo }) => {
-    runtime.attach(paseo);
+  server.addHook("agent.archive.after", async ({ agent }) => {
+    attach();
     runtime.archived(agent.id, agent.metadata);
   });
 

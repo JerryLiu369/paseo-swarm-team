@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, extname, join, sep } from "node:path";
 import {
   type SwarmActivityKind,
   type SwarmEdge,
@@ -3011,6 +3011,23 @@ export function readBrainImage(appData: string, targetPath: string): SwarmFrameI
   } catch {
     return { dataUrl: null, mimeType: null, error: "Failed to read image file" };
   }
+}
+
+/** Whether a brain file belongs to the swarm: it is in the folder of one of its members. */
+export function isSwarmFile(appData: string, swarmId: string, targetPath: string): boolean {
+  const dir = swarmDir(appData, swarmId);
+  const file = canonicalBrainFile(appData, targetPath);
+  if (!dir || !file) return false;
+  const { members } = parseRoster(readBrainFile(appData, join(dir, "members.json")).text);
+  const owners = [swarmId, ...Object.values(members).map((member) => member?.conversation_id)];
+  return owners.some((id) => {
+    const folder = id && brainPath(appData, id);
+    try {
+      return Boolean(folder) && file.startsWith(realpathSync(folder as string) + sep);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

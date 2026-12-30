@@ -4,6 +4,7 @@ import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { PaseoAgent, PaseoAgentConfig, PaseoAgentCreateOptions, PaseoAgentHandle, PaseoApi } from "./sdk";
 import { isBusy, modelLabel } from "./activity";
+import { createAgentIn, fetchAgent } from "./agents";
 import { resolveLaunch } from "./launch";
 import { parseMentions } from "./mentions";
 import { coordinatorProtocol, usageReminder, workerProtocol } from "./protocol";
@@ -56,7 +57,10 @@ export class SwarmRuntime {
     private readonly notifications?: PluginNotifications,
   ) {}
 
-  /** The host hands the SDK to hooks, tools, and RPCs, not to the entry point. */
+  /**
+   * Called when a hook, tool, or RPC first runs. Earlier, Paseo has not registered the hooks that give
+   * members their tools. `paseo` must be the plugin's own connection: an RPC's closes when it returns.
+   */
   attach(paseo: PaseoApi) {
     const first = !this.paseo;
     this.paseo = paseo;
@@ -77,6 +81,15 @@ export class SwarmRuntime {
     for (const swarm of this.all().filter((s) => s.running)) {
       for (const [name, member] of swarm.live()) {
         const agent = await this.agent(member.conversation_id).catch(() => null);
+        // Archived while the plugin was off. A message would bring the session back.
+        if (agent?.archivedAt) {
+          if (name !== COORDINATOR) {
+            this.markKilled(swarm, name);
+            continue;
+          }
+          await this.stop(swarm.id).catch((error) => console.error(error));
+          break;
+        }
         if (agent && isBusy(agent)) this.turns.add(member.conversation_id);
         this.ring(swarm, name);
       }
@@ -115,6 +128,7 @@ export class SwarmRuntime {
   }
 
   swarm(id: string): Swarm | null {
+    if (path.basename(id) !== id) return null;
     let swarm = this.swarms.get(id) ?? null;
     if (!swarm && (swarm = Swarm.load(id, this.root))) this.swarms.set(id, swarm);
     return swarm;
@@ -152,9 +166,9 @@ export class SwarmRuntime {
   }
 
   private async agent(id: string): Promise<PaseoAgent> {
-    const result = await this.sdk.agents.ref(id).refresh();
-    if (!result) throw new Error(`Agent ${id} no longer exists.`);
-    return result.agent;
+    const agent = await fetchAgent(this.sdk, id);
+    if (!agent) throw new Error(`Agent ${id} no longer exists.`);
+    return agent;
   }
 
   // --- Start and stop -----------------------------------------------------------------------
@@ -209,11 +223,13 @@ export class SwarmRuntime {
    */
   async startNew(input: {
     workspaceId: string;
+    /** The workspace's directory. */
+    cwd: string;
     config: PaseoAgentConfig;
     metadata: NonNullable<PaseoAgentCreateOptions["metadata"]>;
     task: string;
   }): Promise<string> {
-    const { workspaceId, config, metadata, task } = input;
+    const { workspaceId, cwd, config, metadata, task } = input;
     const agentId = randomUUID();
     const swarm = Swarm.create(
       agentId,
@@ -224,7 +240,7 @@ export class SwarmRuntime {
     this.touch(swarm);
     let handle: PaseoAgentHandle | null = null;
     try {
-      handle = await this.sdk.workspaces.ref(workspaceId).agents.create({
+      handle = await createAgentIn(this.sdk, { workspaceId, cwd }, {
         agentId,
         config,
         metadata: { ...metadata, [ID_KEY]: agentId, [NAME_KEY]: COORDINATOR },
@@ -302,7 +318,7 @@ export class SwarmRuntime {
       const workspaceId = input.workspaceId ?? caller.workspaceId ?? coordinator.workspaceId;
       if (!workspaceId) throw new Error("The coordinator has no workspace to add workers to.");
       // Always the coordinator's child: archiving a worker must not take its helpers with it.
-      const handle = await this.sdk.workspaces.ref(workspaceId).agents.create({
+      const handle = await createAgentIn(this.sdk, { workspaceId, cwd: caller.cwd }, {
         config: launch.config,
         parent: swarm.id,
         title: name,

@@ -25,7 +25,7 @@ The panel also shows swarms started by Antigravity CLI itself, read-only.
 
 ## Setup
 
-Requires Paseo 0.22.3 or later. There is nothing to configure. Settings control where the panel opens, which buttons and badges appear, which tabs are shown, and how often the board refreshes.
+Requires Paseo 0.23.0 or later. There is nothing to configure. Settings control where the panel opens, which buttons and badges appear, which tabs are shown, and how often the board refreshes.
 
 The interface follows the language set in Paseo: Simplified Chinese when Paseo is in Chinese, English otherwise.
 
