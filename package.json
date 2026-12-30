@@ -1,7 +1,7 @@
 {
   "name": "paseo-swarm-team",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "PASEO_HOME=$(mktemp -d) tsx --test tests/*.test.ts"
