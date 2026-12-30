@@ -12,24 +12,46 @@ export interface LaunchInput {
   mode?: string;
 }
 
+type ProviderEntry = Awaited<ReturnType<PaseoApi["providers"]["waitForReady"]>>["entries"][number];
+
+/** The SDK only creates sessions on a named model. Without one, this picks what Paseo itself would. */
+function withModel(entry: ProviderEntry, model?: string | null): string {
+  const id = model ?? (entry.models?.find(({ isDefault }) => isDefault) ?? entry.models?.[0])?.id;
+  if (!id) throw new Error(`Provider ${entry.provider} lists no models. Pick one as provider/model.`);
+  return `${entry.provider}/${id}`;
+}
+
+/** Completes the config of a session that was set up without a model. */
+export async function withDefaultModel<T extends { provider: string }>(paseo: PaseoApi, config: T, cwd: string): Promise<T> {
+  if (config.provider.includes("/")) return config;
+  const { entries } = await paseo.providers.waitForReady({ cwd });
+  const entry = entries.find(({ provider }) => provider === config.provider);
+  if (entry?.status !== "ready") throw new Error(`Provider ${config.provider} is not available.`);
+  return { ...config, provider: withModel(entry) };
+}
+
 /** Resolves what a worker runs on. Never branches on a provider name. */
 export async function resolveLaunch(paseo: PaseoApi, input: LaunchInput) {
   const { coordinator, caller } = input;
   const { entries } = await paseo.providers.waitForReady({ cwd: caller.cwd });
   const entryOf = (id: string) => entries.find((entry) => entry.provider === id);
 
-  // `provider/model`, or a bare model of the coordinator's provider. Model IDs may contain slashes.
+  // `provider/model`, a bare provider for its default model, or a bare model of the coordinator's
+  // provider. Model IDs may contain slashes, and a model may share its name with a provider.
   let provider = coordinator.provider as string;
   let model = coordinator.model ?? undefined;
   if (input.model) {
     const [head, ...rest] = input.model.split("/");
+    const own = entryOf(provider)?.models?.some(({ id }) => id === input.model);
     if (rest.length > 0 && entryOf(head)) [provider, model] = [head, rest.join("/")];
+    else if (entryOf(input.model) && !own) [provider, model] = [input.model, undefined];
     else model = input.model;
   }
   const target = entryOf(provider);
   if (!target || target.status !== "ready") throw new Error(`Provider ${provider} is not available.`);
 
   const sameModel = provider === coordinator.provider && model === (coordinator.model ?? undefined);
+  const runsOn = withModel(target, model);
   const thinking = input.thinking ?? (sameModel ? (coordinator.thinkingOptionId ?? undefined) : undefined);
 
   const callerModes = entryOf(caller.provider)?.modes ?? [];
@@ -46,7 +68,7 @@ export async function resolveLaunch(paseo: PaseoApi, input: LaunchInput) {
     modeId = target.modes?.find((mode) => mode.isUnattended)?.id;
     if (!modeId) {
       const { controls } = await paseo.providers.listControls({
-        provider: model ? `${provider}/${model}` : provider,
+        provider: runsOn,
         cwd: caller.cwd,
       });
       if (controls?.some((control) => control.key === AUTO_ACCEPT)) options = { [AUTO_ACCEPT]: true };
@@ -68,10 +90,10 @@ export async function resolveLaunch(paseo: PaseoApi, input: LaunchInput) {
   }
 
   return {
-    label: `${provider}${model ? `/${model}` : ""}`,
+    label: runsOn,
     thinking,
     config: {
-      provider: model ? `${provider}/${model}` : provider,
+      provider: runsOn,
       ...(modeId ? { modeId } : {}),
       ...(thinking ? { thinkingOptionId: thinking } : {}),
       ...(options && Object.keys(options).length > 0 ? { options } : {}),

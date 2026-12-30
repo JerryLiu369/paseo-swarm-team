@@ -5,7 +5,7 @@ import path from "node:path";
 import type { PaseoAgent, PaseoAgentConfig, PaseoAgentCreateOptions, PaseoAgentHandle, PaseoApi } from "./sdk";
 import { isBusy, modelLabel } from "./activity";
 import { createAgentIn, fetchAgent } from "./agents";
-import { resolveLaunch } from "./launch";
+import { resolveLaunch, withDefaultModel } from "./launch";
 import { parseMentions } from "./mentions";
 import { coordinatorProtocol, usageReminder, workerProtocol } from "./protocol";
 import { diagnoseStall, MAX_REMINDERS, MONITOR, reminders, STALL_MS } from "./stall";
@@ -229,7 +229,8 @@ export class SwarmRuntime {
     metadata: NonNullable<PaseoAgentCreateOptions["metadata"]>;
     task: string;
   }): Promise<string> {
-    const { workspaceId, cwd, config, metadata, task } = input;
+    const { workspaceId, cwd, metadata, task } = input;
+    const config = await withDefaultModel(this.sdk, input.config, cwd);
     const agentId = randomUUID();
     const swarm = Swarm.create(
       agentId,

@@ -27,7 +27,7 @@ export function swarmTools(runtime: SwarmRuntime, attach: () => void): AgentTool
         action: z.enum(["add", "status", "kill", "plan", "stop"]),
         name: z.string().optional().describe("add, kill: the worker's name. Short, lowercase, named for its job."),
         brief: z.string().optional().describe("add: everything the worker needs. It has seen nothing else. Public on the board."),
-        model: z.string().optional().describe("add: provider/model. Leave out to use the coordinator's model."),
+        model: z.string().optional().describe("add: provider/model, or a provider alone for its default model. Leave out to use the coordinator's model."),
         thinking: z.string().optional().describe("add: thinking option ID. Leave out to match the coordinator."),
         mode: z.string().optional().describe("add: permission mode ID. Leave out to match yours."),
         workspaceId: z.string().optional().describe("add: another Paseo workspace to work in. Leave out to share yours."),

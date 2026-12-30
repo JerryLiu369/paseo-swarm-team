@@ -9,8 +9,8 @@ import { SwarmRuntime } from "../server/runtime";
 import { Swarm } from "../server/store";
 
 const MODES = {
-  claude: { defaultModeId: "auto", modes: [{ id: "auto" }, { id: "bypass", isUnattended: true }] },
-  agy: { defaultModeId: "full", modes: [{ id: "default" }, { id: "plan" }, { id: "full", isUnattended: true }] },
+  claude: { models: [{ id: "opus" }], defaultModeId: "auto", modes: [{ id: "auto" }, { id: "bypass", isUnattended: true }] },
+  agy: { models: [{ id: "flash" }, { id: "neon", isDefault: true }], defaultModeId: "full", modes: [{ id: "default" }, { id: "plan" }, { id: "full", isUnattended: true }] },
   opencode: { defaultModeId: null, modes: [{ id: "build" }] },
   restricted: { defaultModeId: "full", modes: [{ id: "plan" }, { id: "full", isUnattended: true }] },
 } as Record<string, any>;
@@ -121,6 +121,20 @@ test("a worker copies provider, model, thinking, mode, and options", async () =>
   const s = await team({ options: { fast_mode: true } });
   const { provider, model, thinkingOptionId, currentModeId, options, parent, workspaceId } = s.agents.get("id-author");
   assert.deepEqual({ provider, model, thinkingOptionId, currentModeId, options, parent, workspaceId }, { provider: "claude", model: "opus", thinkingOptionId: "high", currentModeId: "bypass", options: { fast_mode: true }, parent: "lead", workspaceId: "ws" });
+});
+
+test("a provider alone, or a session without a model, runs on the provider's default model", async () => {
+  const s = await team();
+  await s.runtime.add(s.who("coordinator"), { name: "gem", brief: "b", model: "agy" });
+  const { provider, model } = s.agents.get("id-gem");
+  assert.deepEqual({ provider, model }, { provider: "agy", model: "neon" });
+
+  const fresh = setup();
+  const id = await fresh.runtime.startNew({ workspaceId: "ws", cwd: "/w", config: { provider: "agy" }, metadata: {}, task: "t" });
+  assert.equal(fresh.agents.get(id).model, "neon");
+
+  const unset = await team({ provider: "agy", model: null, currentModeId: "full" });
+  assert.equal(unset.agents.get("id-author").model, "neon");
 });
 
 test("another provider gets its unattended mode, or auto_accept", async () => {
